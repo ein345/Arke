@@ -332,12 +332,16 @@ impl Entry {
         if self.is_dir_like() {
             return "";
         }
-        let name = crate::tree::leaf(&self.sort_key);
-        match name.rfind('.') {
-            Some(0) | None => "",
-            Some(ix) => &name[ix + 1..],
-        }
+        name_extension(&self.sort_key)
     }
+}
+
+/// The last suffix of the leaf name, in its original case. A leading dot alone is not a suffix.
+pub(crate) fn name_extension(name: &str) -> &str {
+    crate::tree::leaf(name)
+        .rsplit_once('.')
+        .filter(|(stem, _)| !stem.is_empty())
+        .map_or("", |(_, ext)| ext)
 }
 
 /// Read-only attribute bit.

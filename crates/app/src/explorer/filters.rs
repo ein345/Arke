@@ -1,8 +1,8 @@
 //! The filter section of the search panel (Type, Size, Date modified, Contents) and the content
 //! search for "this folder".
 //!
-//! Each filter is a dropdown button showing its value ("Type: Images"); it opens a menu with a
-//! check on the current choice, and a set filter is a token with an × to remove it. The buttons
+//! Each filter is a dropdown button showing its value ("Type: Images"); the Type menu supports
+//! multiple checked groups and extensions, and a set filter is a token with an × to remove it. The buttons
 //! are a view of the box text: picking writes the term (`type:image`, `size:>1mb`, `dm:thisweek`,
 //! `content:"…"`) through `arke_core::index_query::set_facet`, and every render reads the state
 //! back from the text, so typing a term sets its button and removing the button removes the term.
@@ -153,7 +153,7 @@ pub(crate) fn panel_measure(geometry: &Rc<RefCell<PanelGeometry>>) -> impl IntoE
     measure(geometry, Measured::Panel)
 }
 
-fn type_label(t: TypeFilter) -> Cow<'static, str> {
+pub(super) fn type_label(t: TypeFilter) -> Cow<'static, str> {
     match t {
         TypeFilter::Folder => t!("filter.type_folder"),
         TypeFilter::Document => t!("filter.type_document"),
@@ -234,8 +234,12 @@ fn state_label<T: Copy>(
 /// What a condition token in the search box says (`search_tokens.rs`): the preset's name
 /// ("Images", "This week"), or the term as typed.
 pub(super) fn condition_label(term: &str) -> String {
-    state_label(&iq::type_state(term), type_label)
-        .or_else(|| state_label(&iq::size_state(term), size_label))
+    match iq::type_state(term) {
+        FacetState::Preset(group) => return type_label(group).into_owned(),
+        FacetState::Custom(raw) => return super::type_menu::condition_label(&raw),
+        FacetState::Off => {}
+    }
+    state_label(&iq::size_state(term), size_label)
         .or_else(|| {
             state_label(
                 &iq::date_state(term, crate::platform::sys::clock()),
@@ -380,7 +384,7 @@ impl Explorer {
     pub(crate) fn facet_value(&self, facet: Facet) -> Option<String> {
         let text = self.query.as_str();
         match facet {
-            Facet::Type => state_label(&iq::type_state(text), type_label),
+            Facet::Type => super::type_menu::value(text),
             Facet::Size => state_label(&iq::size_state(text), size_label),
             Facet::Date => state_label(
                 &iq::date_state(text, crate::platform::sys::clock()),
@@ -399,13 +403,11 @@ impl Explorer {
     pub(crate) fn menu_choices(&self, facet: Facet) -> Vec<MenuChoice> {
         let text = self.query.as_str();
         match facet {
-            Facet::Type => choices(
-                facet,
-                &iq::type_state(text),
-                &TypeFilter::ALL,
-                type_label,
-                type_term,
-            ),
+            Facet::Type => self
+                .panel
+                .folder_types
+                .borrow_mut()
+                .choices(self.model.as_ref(), text),
             Facet::Size => choices(
                 facet,
                 &iq::size_state(text),
@@ -444,6 +446,9 @@ impl Explorer {
                 .iter()
                 .position(|c| c.selected)
                 .unwrap_or(0);
+            if facet == Facet::Type {
+                self.scroll_to_type_choice();
+            }
         }
         self.panel.cursor = PanelItem::Filter(facet);
         self.panel.strip_open = true;
@@ -451,7 +456,16 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Picks row `ix` of `facet`'s menu and closes it.
+    /// The dividers after "Any type" and the groups take slots in the scroll handle's child list.
+    pub(super) fn scroll_to_type_choice(&self) {
+        let ix = self.panel.menu_cursor;
+        let groups = self.panel.folder_types.borrow().visible_groups();
+        self.panel
+            .menu_scroll
+            .scroll_to_item(ix + usize::from(ix > 0) + usize::from(groups > 0 && ix > groups));
+    }
+
+    /// Activates the keyboard row of the open menu.
     pub(crate) fn pick_menu_choice(
         &mut self,
         facet: Facet,
@@ -460,10 +474,41 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         if let Some(choice) = self.menu_choices(facet).into_iter().nth(ix) {
-            self.set_facet(facet, choice.term.as_deref(), window, cx);
+            self.apply_menu_choice(facet, ix, choice.term.as_deref(), window, cx);
         }
-        self.panel.menu = None;
-        cx.notify();
+    }
+
+    fn apply_menu_choice(
+        &mut self,
+        facet: Facet,
+        ix: usize,
+        term: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if facet != Facet::Type {
+            self.set_facet(facet, term, window, cx);
+            return;
+        }
+        let mut selected = iq::type_menu_terms(&self.query);
+        if let Some(term) = term {
+            if let Some(at) = selected.iter().position(|t| t == term) {
+                selected.remove(at);
+            } else {
+                selected.push(term.to_owned());
+            }
+        } else {
+            selected.clear();
+        }
+        let text = iq::set_facet(
+            &self.query,
+            facet,
+            (!selected.is_empty())
+                .then(|| selected.join(" "))
+                .as_deref(),
+        );
+        self.write_query(text, None, false, window, cx);
+        self.panel.menu_cursor = ix.min(self.menu_choices(facet).len() - 1);
     }
 
     /// The Filters section of the panel: heading (with Clear filters), the three dropdowns and the
@@ -617,11 +662,12 @@ impl Explorer {
     ) -> AnyElement {
         crate::components::DropdownOption::new((facet_id(facet), ix), choice.label)
             .selected(choice.selected)
+            .checkbox(facet == Facet::Type && ix != 0)
             .highlighted(at)
             .focused(focused)
             .position(ix, count)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.pick_menu_choice(facet, ix, window, cx);
+                this.apply_menu_choice(facet, ix, choice.term.as_deref(), window, cx);
             }))
             .into_any_element()
     }
@@ -631,10 +677,11 @@ impl Explorer {
     pub(super) fn render_filter_menu(
         &self,
         keyboard: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let facet = self.panel.menu?;
-        let (left, top) = {
+        let (left, top, room_below) = {
             let g = self.panel.geometry.borrow();
             let (panel, button) = (g.panel?, g.buttons[facet_slot(facet)]?);
             // Under the button, but not past the panel's right edge (the window edge may be
@@ -643,10 +690,14 @@ impl Explorer {
             (
                 (button.left() - panel.left()).min(room),
                 button.bottom() - panel.top() + theme::s_4(),
+                (window.viewport_size().height - button.bottom() - theme::s_8())
+                    .max(theme::h_ctl_md()),
             )
         };
         let choices = self.menu_choices(facet);
         let count = choices.len();
+        let groups =
+            (facet == Facet::Type).then(|| self.panel.folder_types.borrow().visible_groups());
         let mut rows: Vec<AnyElement> = Vec::with_capacity(count + 1);
         for (ix, choice) in choices.into_iter().enumerate() {
             let at = ix == self.panel.menu_cursor;
@@ -660,7 +711,7 @@ impl Explorer {
                 cx,
             ));
             // "Any …" stands apart from the choices.
-            if ix == 0 {
+            if ix + 1 < count && (ix == 0 || Some(ix) == groups) {
                 rows.push(crate::components::dropdown_divider().into_any_element());
             }
         }
@@ -675,6 +726,13 @@ impl Explorer {
                         .min_w(theme::filter_menu_w())
                         .children(rows)
                         .into_div()
+                        .when(facet == Facet::Type, |d| {
+                            d.w(theme::filter_menu_w())
+                                .max_h(room_below.min(theme::h_ctl_md() * 14.0))
+                                .overflow_y_scroll()
+                                .track_scroll(&self.panel.menu_scroll)
+                                .a11y_node(gpui::accesskit::Node::set_multiselectable)
+                        })
                         .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                         })
@@ -943,20 +1001,6 @@ fn take(msg: Found, found: &mut Vec<(usize, Entry)>) -> bool {
     }
 }
 
-/// The term a Type choice writes.
-const fn type_term(t: TypeFilter) -> &'static str {
-    match t {
-        TypeFilter::Folder => "type:folder",
-        TypeFilter::Document => "type:document",
-        TypeFilter::Image => "type:image",
-        TypeFilter::Audio => "type:audio",
-        TypeFilter::Video => "type:video",
-        TypeFilter::Archive => "type:archive",
-        TypeFilter::Code => "type:code",
-        TypeFilter::Executable => "type:app",
-    }
-}
-
 /// Down chevron of a closed dropdown.
 fn chevron() -> impl IntoElement {
     svg()
@@ -1018,12 +1062,5 @@ mod tests {
         );
         assert_eq!(custom[1].term.as_deref(), Some("size:>5mb"));
         assert!(custom[1].selected && !custom[0].selected);
-    }
-
-    #[test]
-    fn type_terms_round_trip_through_the_query() {
-        for t in TypeFilter::ALL {
-            assert_eq!(iq::type_state(type_term(t)), FacetState::Preset(t), "{t:?}");
-        }
     }
 }

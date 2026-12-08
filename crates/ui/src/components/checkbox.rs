@@ -97,7 +97,7 @@ impl Checkbox {
 /// The box itself, following the pointer on the check box (its `group`) while it can be used.
 /// One that can't is gray rather than faded: under Mica a faded accent lets the desktop show
 /// through.
-fn check_box(state: CheckState, group: Option<SharedString>) -> Stateful<Div> {
+pub(super) fn check_box(state: CheckState, group: Option<SharedString>) -> Stateful<Div> {
     let enabled = group.is_some();
     let filled = state != CheckState::Unchecked;
     let (fill, mark) = if enabled {

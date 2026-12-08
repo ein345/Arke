@@ -153,11 +153,16 @@ pub fn step(at: usize, count: usize, key: &str) -> Option<usize> {
 /// list.
 #[derive(IntoElement)]
 #[must_use]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "checkbox style, selection, keyboard highlight and accessibility focus are independent"
+)]
 pub struct DropdownOption {
     id: ElementId,
     label: SharedString,
     content: Option<AnyElement>,
     selected: bool,
+    checkbox: bool,
     highlighted: bool,
     focused: bool,
     position: Option<(usize, usize)>,
@@ -175,6 +180,7 @@ impl DropdownOption {
             label: label.into(),
             content: None,
             selected: false,
+            checkbox: false,
             highlighted: false,
             focused: false,
             position: None,
@@ -187,6 +193,12 @@ impl DropdownOption {
     /// The chosen option: checked, in bold, and read as selected.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Draws a checkbox on every row of a multiple-selection list.
+    pub fn checkbox(mut self, checkbox: bool) -> Self {
+        self.checkbox = checkbox;
         self
     }
 
@@ -244,6 +256,7 @@ impl RenderOnce for DropdownOption {
             label,
             content,
             selected,
+            checkbox,
             highlighted,
             focused,
             position,
@@ -252,6 +265,7 @@ impl RenderOnce for DropdownOption {
             refine,
         } = self;
         let selector = selector.unwrap_or_else(|| id.to_string());
+        let checkbox_group = checkbox.then(|| SharedString::from(format!("checkbox-{selector}")));
         let mut el = div()
             .id(id)
             .debug_selector(move || selector)
@@ -277,18 +291,19 @@ impl RenderOnce for DropdownOption {
             .when(highlighted, |d| d.bg(theme::wash_strong()))
             .hover(|s| s.bg(theme::wash()))
             .active(|s| s.bg(theme::wash_strong()))
-            .child(
-                // The column is kept on every row, so the labels line up.
-                svg()
-                    .path(Icon::Check.path())
-                    .flex_none()
-                    .size(theme::icon())
-                    .text_color(if selected {
-                        theme::signal()
-                    } else {
-                        theme::clear()
-                    }),
-            )
+            .map(|d| match checkbox_group {
+                Some(group) => d.group(group.clone()).child(super::checkbox::check_box(
+                    selected.into(),
+                    Some(group),
+                )),
+                None => d.child(
+                    svg()
+                        .path(Icon::Check.path())
+                        .flex_none()
+                        .size(theme::icon())
+                        .text_color(if selected { theme::signal() } else { theme::clear() }),
+                ),
+            })
             .map(|d| match content {
                 Some(content) => d.child(content),
                 None => d.child(div().min_w_0().truncate().child(label)),

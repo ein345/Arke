@@ -78,6 +78,7 @@ mod status_total;
 mod toolbar;
 mod top_bar;
 mod tree;
+mod type_menu;
 #[cfg(test)]
 pub(crate) use sizes::FolderSize;
 mod view;

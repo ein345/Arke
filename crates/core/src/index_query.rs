@@ -11,7 +11,7 @@
 //! | `dm:7d`, `dm:24h`, `dm:2w` | last N days / hours / weeks |
 //! | `dm:2026`, `dm:2026-11`, `dm:2026-11-08`, `dm:>2026-01-01`, `dm:2026-01..2026-03` | date range |
 //! | `file:`, `folder:` | files only / folders only |
-//! | `type:image`, `type:document;video` | file type ([`TypeFilter`]; `type:folder` is folders only) |
+//! | `type:image`, `type:document;video`, `type:.pdf` | any selected group or suffix (`type:folder` includes folders, `type:.` files without an extension) |
 //! | `content:invoice`, `content:"due date"` | text inside files (this folder and subfolders only) |
 //!
 //! Unknown `xxx:` is treated as part of the name. With filters but no name, results are
@@ -105,7 +105,7 @@ impl TypeFilter {
     }
 
     /// Whether a file of this category belongs to the group (folders are checked separately).
-    const fn has(self, kind: FileKind) -> bool {
+    pub const fn has(self, kind: FileKind) -> bool {
         matches!(
             (self, kind),
             (
@@ -123,17 +123,14 @@ impl TypeFilter {
                 | (Self::Executable, FileKind::Executable)
         )
     }
+}
 
-    fn accepts(self, name: &str, is_dir: bool) -> bool {
-        if self == Self::Folder || is_dir {
-            return self == Self::Folder && is_dir;
-        }
-        let ext = match name.rfind('.') {
-            Some(at) if at > 0 => &name[at + 1..],
-            _ => "",
-        };
-        let mut buf = [0; EXT_MAX];
-        self.has(kind_for_extension(ext_lowercase(ext, &mut buf)))
+/// A literal extension choice in the Type menu, kept in the same union as `type:image`.
+pub fn extension_type_term(ext: &str) -> String {
+    if ext.contains([';', ',', '"']) || ext.contains(char::is_whitespace) {
+        format!("type:\".{}\"", ext.replace('"', "\"\""))
+    } else {
+        format!("type:.{ext}")
     }
 }
 
@@ -152,6 +149,8 @@ pub struct Query {
     pub kind: Option<Kind>,
     /// File type groups from `type:` (any of them).
     pub types: Vec<TypeFilter>,
+    /// Literal extensions in the `type:` group, including the empty extension.
+    pub type_ext: Vec<String>,
     /// Text to find inside files (`content:`); may be empty while still being typed.
     pub content: Option<String>,
     /// How the name text matches (not part of the typed text; [`Self::parse`] gives
@@ -202,6 +201,7 @@ impl Query {
             || self.modified.is_some()
             || self.kind.is_some()
             || !self.types.is_empty()
+            || !self.type_ext.is_empty()
     }
 
     /// Text to search for inside files: `content:` with something after it.
@@ -221,6 +221,7 @@ impl Query {
             && self.modified == other.modified
             && self.kind == other.kind
             && self.types == other.types
+            && self.type_ext == other.type_ext
             && self.content_needle() == other.content_needle()
     }
 
@@ -232,15 +233,6 @@ impl Query {
             Some(Kind::Folder) if !is_dir => return false,
             _ => {}
         }
-        if !self.ext.is_empty() {
-            let ext = match name.rfind('.') {
-                Some(at) if at > 0 && !is_dir => &name[at + 1..],
-                _ => return false,
-            };
-            if !self.ext.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
-                return false;
-            }
-        }
         if let Some((lo, hi)) = self.size
             && !(lo..=hi).contains(&size)
         {
@@ -251,11 +243,35 @@ impl Query {
         {
             return false;
         }
-        if !self.types.is_empty() && !self.types.iter().any(|t| t.accepts(name, is_dir)) {
+        // Folders have no contents to search.
+        !(is_dir && self.content_needle().is_some()) && self.accepts_type(name, is_dir)
+    }
+
+    fn accepts_type(&self, name: &str, is_dir: bool) -> bool {
+        let all_types = self.types.is_empty() && self.type_ext.is_empty();
+        if self.ext.is_empty() && all_types {
+            return true;
+        }
+        if is_dir {
+            return self.ext.is_empty() && self.types.contains(&TypeFilter::Folder);
+        }
+        let ext = crate::entry::name_extension(name);
+        let matches_ext = |extensions: &[String]| {
+            if ext.is_ascii() {
+                extensions.iter().any(|e| e.eq_ignore_ascii_case(ext))
+            } else {
+                extensions.contains(&ext.to_lowercase())
+            }
+        };
+        if !self.ext.is_empty() && !matches_ext(&self.ext) {
             return false;
         }
-        // Folders have no contents to search.
-        !(is_dir && self.content_needle().is_some())
+        if all_types || (!self.type_ext.is_empty() && matches_ext(&self.type_ext)) {
+            return true;
+        }
+        let mut buf = [0; EXT_MAX];
+        let kind = kind_for_extension(ext_lowercase(ext, &mut buf));
+        self.types.iter().any(|t| t.has(kind))
     }
 
     fn apply_filter(&mut self, token: &str, clock: Clock) -> bool {
@@ -303,18 +319,28 @@ impl Query {
                 true
             }
             "type" if !value.is_empty() => {
-                let types: Option<Vec<TypeFilter>> = value
-                    .split([';', ','])
-                    .filter(|t| !t.is_empty())
-                    .map(|t| TypeFilter::parse(&t.to_ascii_lowercase()))
-                    .collect();
-                match types {
-                    Some(types) if !types.is_empty() => {
-                        self.types.extend(types);
-                        true
-                    }
-                    _ => false,
+                // A quoted literal is one extension even when it contains spaces or a list separator.
+                if let Some(ext) = value.strip_prefix("\".").and_then(|e| e.strip_suffix('"')) {
+                    self.type_ext.push(ext.replace("\"\"", "\"").to_lowercase());
+                    return true;
                 }
+                let mut types = Vec::new();
+                let mut extensions = Vec::new();
+                for word in value.split([';', ',']).filter(|s| !s.is_empty()) {
+                    if let Some(ext) = word.strip_prefix('.') {
+                        extensions.push(ext.to_lowercase());
+                    } else if let Some(group) = TypeFilter::parse(&word.to_ascii_lowercase()) {
+                        types.push(group);
+                    } else {
+                        return false;
+                    }
+                }
+                if types.is_empty() && extensions.is_empty() {
+                    return false;
+                }
+                self.types.extend(types);
+                self.type_ext.extend(extensions);
+                true
             }
             "content" => {
                 self.content = Some(value.replace('"', ""));
@@ -470,7 +496,11 @@ pub fn type_state(input: &str) -> FacetState<TypeFilter> {
     let found = match terms.as_slice() {
         [term] => {
             let q = Query::parse(term, Clock::default());
-            match (q.types.as_slice(), q.kind, q.ext.is_empty()) {
+            match (
+                q.types.as_slice(),
+                q.kind,
+                q.ext.is_empty() && q.type_ext.is_empty(),
+            ) {
                 ([t], None, true) => Some(*t),
                 ([], Some(Kind::Folder), true) => Some(TypeFilter::Folder),
                 _ => None,
@@ -479,6 +509,41 @@ pub fn type_state(input: &str) -> FacetState<TypeFilter> {
         _ => None,
     };
     state_of(&terms, found)
+}
+
+/// Checked Type menu choices. Independent, hand-written `ext:` or kind restrictions keep
+/// their original spelling and intersection when combined with `type:`. On their own,
+/// extension lists and `folder:` can be edited as individual menu choices.
+pub fn type_menu_terms(input: &str) -> Vec<String> {
+    let terms = facet_terms(input, Facet::Type);
+    if terms.is_empty() {
+        return Vec::new();
+    }
+    let parsed = Query::parse(&terms.join(" "), Clock::default());
+    let mut selected: Vec<String> = parsed
+        .types
+        .iter()
+        .map(|t| format!("type:{}", t.keyword()))
+        .collect();
+    selected.extend(parsed.type_ext.iter().map(|e| extension_type_term(e)));
+    if selected.is_empty() && parsed.kind.is_none() && !parsed.ext.is_empty() {
+        selected.extend(parsed.ext.iter().map(|e| extension_type_term(e)));
+    } else if terms.len() == 1 && parsed.kind == Some(Kind::Folder) {
+        selected.push("type:folder".to_owned());
+    } else {
+        selected.extend(
+            terms
+                .into_iter()
+                .filter(|t| {
+                    !t.split_once(':')
+                        .is_some_and(|(key, _)| key.eq_ignore_ascii_case("type"))
+                })
+                .map(str::to_owned),
+        );
+    }
+    let mut seen = std::collections::HashSet::new();
+    selected.retain(|term| seen.insert(term.clone()));
+    selected
 }
 
 /// Size chip state: a term with the same range as a preset (`size:>1MB` too) is that preset.
@@ -985,6 +1050,43 @@ mod tests {
         let folders = Query::parse("folder:", tw());
         assert!(folders.accepts("src", true, 0, 0));
         assert!(!folders.accepts("a.rs", false, 1, 0));
+    }
+
+    #[test]
+    fn menu_groups_and_literal_suffixes_form_a_union() {
+        let query = Query::parse("type:folder;image type:.PDF size:>1kb", tw());
+        assert!(query.accepts("scan.PDF", false, 2048, 0));
+        assert!(query.accepts("photo.jpg", false, 2048, 0));
+        assert!(!query.accepts("notes.txt", false, 2048, 0));
+        assert!(!query.accepts("photo.jpg", false, 10, 0));
+        assert!(!query.accepts("dir", true, 2048, 0));
+        assert!(Query::parse("type:folder;.pdf", tw()).accepts("dir", true, 0, 0));
+        let intersection = Query::parse("type:image ext:png", tw());
+        assert!(intersection.accepts("photo.png", false, 1, 0));
+        assert!(!intersection.accepts("photo.jpg", false, 1, 0));
+        assert_eq!(
+            type_menu_terms("type:image ext:png"),
+            ["type:image", "ext:png"]
+        );
+        assert_eq!(
+            type_menu_terms("*.PDF ext:pdf;png"),
+            ["type:.pdf", "type:.png"]
+        );
+        assert_eq!(type_menu_terms("folder: size:>1mb"), ["type:folder"]);
+        assert_eq!(type_menu_terms("file: ext:png"), ["file:", "ext:png"]);
+
+        for suffix in ["", "a b", "a;b", "a,b", "é", "a\"b"] {
+            let term = extension_type_term(suffix);
+            let query = Query::parse(&format!("{term} report"), tw());
+            assert_eq!(query.text, "report");
+            assert!(query.accepts(&format!("report.{}", suffix.to_uppercase()), false, 0, 0));
+            assert!(!query.accepts("dir", true, 0, 0));
+            assert!(!query.accepts("report.md", false, 0, 0));
+            assert_eq!(type_menu_terms(&term), [term]);
+        }
+        let bare = Query::parse("type:.", tw());
+        assert!(bare.accepts("README", false, 0, 0));
+        assert!(bare.accepts(".gitignore", false, 0, 0));
     }
 
     #[test]

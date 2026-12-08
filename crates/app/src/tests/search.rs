@@ -365,6 +365,65 @@ fn filter_chips_and_content_search(cx: &mut TestAppContext) {
     assert_eq!(lines, ["old invoice 7", "pay the Invoice"]);
 }
 
+/// A click on an extension keeps the other choices available, with counts from the folder.
+#[gpui::test]
+fn type_menu_counts_and_combines_folder_extensions(cx: &mut TestAppContext) {
+    use arke_core::index_query::Facet;
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\types",
+        vec![
+            dir("folder.png"),
+            file(".gitignore", 1),
+            file("README", 1),
+            file("a.PNG", 1),
+            file("b.png", 1),
+            file("c.dxf", 1),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\types");
+    wait_until(cx, &view, "load", loaded(r"C:\types"));
+    cx.dispatch_action(FocusFilter);
+    cx.run_until_parked();
+    let (_, button) = view.update(cx, |v, _| v.panel_geometry_for_test(Facet::Type));
+    cx.simulate_click(
+        button.expect("type button").center(),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    let rows = view.update(cx, |v, _| v.menu_choices(Facet::Type));
+    assert_eq!(
+        rows.into_iter().map(|row| row.label).collect::<Vec<_>>(),
+        [
+            t!("filter.any_type").into_owned(),
+            format!("{} (1)", t!("filter.type_folder")),
+            format!("{} (2)", t!("filter.type_image")),
+            format!("{} (2)", t!("group.no_extension")),
+            ".dxf (1)".to_owned(),
+            ".png (2)".to_owned(),
+        ]
+    );
+    // Reach the last row in small windows, too.
+    cx.simulate_keystrokes("end");
+    cx.run_until_parked();
+    let click = |cx: &mut VisualTestContext, selector| {
+        let row = cx.debug_bounds(selector).expect("type choice drawn");
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    click(cx, "filter-type-5");
+    assert_eq!(view.update(cx, |v, _| view_names(v)), ["a.PNG", "b.png"]);
+    click(cx, "filter-type-4");
+    assert_eq!(
+        view.update(cx, |v, _| view_names(v)),
+        ["a.PNG", "b.png", "c.dxf"]
+    );
+    click(cx, "filter-type-5");
+    assert_eq!(view.update(cx, |v, _| view_names(v)), ["c.dxf"]);
+    cx.simulate_keystrokes("home enter");
+    assert_eq!(view.update(cx, |v, _| view_names(v)).len(), 6);
+}
+
 /// In a network folder the content search reads several files at once: one slow file doesn't hold
 /// up the others, and matches still show in the folder's order.
 #[gpui::test]
@@ -802,17 +861,27 @@ fn search_panel_keyboard(cx: &mut TestAppContext) {
     assert_eq!(state(cx), on(PanelItem::Scope(Scope::Here)));
     cx.simulate_keystrokes("down");
     assert_eq!(state(cx), on(PanelItem::Filter(Facet::Type)));
-    // Enter opens the menu on "Any type"; Images is three rows down.
+    // Only Documents and Images have matches; Images is two rows below "Any type".
     cx.simulate_keystrokes("enter");
     assert_eq!(state(cx).2, menu(Facet::Type, 0));
-    cx.simulate_keystrokes("down down down");
-    assert_eq!(state(cx).2, menu(Facet::Type, 3));
+    cx.simulate_keystrokes("down down");
+    assert_eq!(state(cx).2, menu(Facet::Type, 2));
     cx.simulate_keystrokes("enter");
     assert_eq!(view.update(cx, |v, _| v.query.clone()), "type:image");
+    assert_eq!(state(cx).2, menu(Facet::Type, 2));
+    wait_until(cx, &view, "type filter", |v| view_names(v) == ["a.jpg"]);
+    // The last row is .txt, even with Images already checked. Selecting both takes their union.
+    cx.simulate_keystrokes("end space");
+    assert_eq!(view.update(cx, |v, _| view_names(v)), ["a.jpg", "memo.txt"]);
+    assert_eq!(
+        screen::Screen::read(cx).named(".txt (1)").selected(),
+        Some(true)
+    );
+    cx.simulate_keystrokes("space escape");
     assert_eq!(
         state(cx),
         on(PanelItem::Filter(Facet::Type)),
-        "the menu closes, focus stays on its button"
+        "Escape closes the menu and focus stays on its button"
     );
     wait_until(cx, &view, "type filter", |v| view_names(v) == ["a.jpg"]);
     // Right to Clear filters (shown while a filter is set), Delete on a filter removes it.

@@ -112,6 +112,10 @@ pub(super) struct SearchPanel {
     /// Whether that row is lit: only once a key moved it or the menu was opened with the keys.
     /// Opened with the mouse, the row under the pointer is the only one lit.
     pub(super) menu_keys: bool,
+    /// Keeps the keyboard row in view when the folder has many extensions.
+    pub(super) menu_scroll: gpui::ScrollHandle,
+    /// Counts for the current directory revision, independent of the search query.
+    pub(super) folder_types: RefCell<super::type_menu::FolderTypes>,
     /// Keyboard focus inside the panel (Alt+Down from the box). Mouse use keeps focus in the box so
     /// typing goes on there.
     pub(super) focus: FocusHandle,
@@ -132,6 +136,8 @@ impl SearchPanel {
             menu: None,
             menu_cursor: 0,
             menu_keys: false,
+            menu_scroll: gpui::ScrollHandle::new(),
+            folder_types: RefCell::default(),
             focus,
             cursor: PanelItem::Scope(Scope::Here),
             geometry: Rc::default(),
@@ -537,6 +543,9 @@ impl Explorer {
                     self.panel_move(mv, window, cx);
                     return;
                 }
+            }
+            if self.panel.menu == Some(Facet::Type) {
+                self.scroll_to_type_choice();
             }
             cx.notify();
             return;
@@ -1242,7 +1251,7 @@ impl Explorer {
             .child(self.render_filter_section(cursor, cx))
             .child(footer)
             // Last, so it covers what is below its button.
-            .children(self.render_filter_menu(keyboard, cx));
+            .children(self.render_filter_menu(keyboard, window, cx));
         let panel = Self::bind_panel_actions(panel, cx);
         float_under_box(
             box_width,
