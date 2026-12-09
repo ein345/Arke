@@ -59,7 +59,7 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let bar = if self.display.bar.nav_in_pane(marks::on()) {
+        let bar = if self.display.bar.rows.is_none() && self.display.bar.nav_in_pane(marks::on()) {
             let held = self.toolbar.focus.is_focused(window);
             self.toolbar
                 .begin_lead(held, held && window.last_input_was_keyboard());
@@ -109,69 +109,10 @@ impl Explorer {
         if drawn.is_empty() {
             return None;
         }
-        let (can_back, can_forward, can_refresh) = self.nav_state();
-        let history = |back: bool| {
-            cx.listener(move |_, e: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                cx.emit(ExplorerEvent::HistoryMenu {
-                    back,
-                    position: e.position,
-                });
-            })
-        };
-        let buttons: Vec<AnyElement> = drawn
+        let buttons = drawn
             .into_iter()
-            .map(|item| {
-                let el = match item {
-                    Item::Back => self
-                        .mark_here(div(), Mark::Item(Item::Back))
-                        .on_mouse_down(MouseButton::Right, history(true))
-                        .child(ghost_button(
-                            "back",
-                            Icon::ArrowLeft,
-                            can_back,
-                            t!("nav.back"),
-                            cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.go_back(&GoBack, window, cx);
-                            }),
-                        ))
-                        .into_any_element(),
-                    Item::Forward => self
-                        .mark_here(div(), Mark::Item(Item::Forward))
-                        .on_mouse_down(MouseButton::Right, history(false))
-                        .child(ghost_button(
-                            "forward",
-                            Icon::ArrowRight,
-                            can_forward,
-                            t!("nav.forward"),
-                            cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.go_forward(&GoForward, window, cx);
-                            }),
-                        ))
-                        .into_any_element(),
-                    Item::Refresh => self.bar_item(
-                        Item::Refresh,
-                        ghost_button_signal(
-                            "refresh",
-                            Icon::Refresh,
-                            self.refresh_tinted(),
-                            can_refresh,
-                            t!("nav.refresh"),
-                            cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.refresh(&Refresh, window, cx);
-                            }),
-                        ),
-                        cx,
-                    ),
-                    _ => self.bar_item(Item::EditLayout, edit_layout_button(), cx),
-                };
-                if self.display.bar.shows(item) {
-                    el
-                } else {
-                    div().opacity(0.35).child(el).into_any_element()
-                }
-            })
-            .collect();
+            .map(|item| self.pane_nav_button(item, cx))
+            .collect::<Vec<_>>();
         Some(
             div()
                 .debug_selector(|| "pane-nav".to_owned())
@@ -182,6 +123,67 @@ impl Explorer {
                 .children(buttons)
                 .into_any_element(),
         )
+    }
+
+    pub(super) fn pane_nav_button(&self, item: Item, cx: &mut Context<Self>) -> AnyElement {
+        let (can_back, can_forward, can_refresh) = self.nav_state();
+        let history = |back: bool| {
+            cx.listener(move |_, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                cx.emit(ExplorerEvent::HistoryMenu {
+                    back,
+                    position: e.position,
+                });
+            })
+        };
+        let el = match item {
+            Item::Back => self
+                .mark_here(div(), Mark::Item(Item::Back))
+                .on_mouse_down(MouseButton::Right, history(true))
+                .child(ghost_button(
+                    "back",
+                    Icon::ArrowLeft,
+                    can_back,
+                    t!("nav.back"),
+                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.go_back(&GoBack, window, cx);
+                    }),
+                ))
+                .into_any_element(),
+            Item::Forward => self
+                .mark_here(div(), Mark::Item(Item::Forward))
+                .on_mouse_down(MouseButton::Right, history(false))
+                .child(ghost_button(
+                    "forward",
+                    Icon::ArrowRight,
+                    can_forward,
+                    t!("nav.forward"),
+                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.go_forward(&GoForward, window, cx);
+                    }),
+                ))
+                .into_any_element(),
+            Item::Refresh => self.bar_item(
+                Item::Refresh,
+                ghost_button_signal(
+                    "refresh",
+                    Icon::Refresh,
+                    self.refresh_tinted(),
+                    can_refresh,
+                    t!("nav.refresh"),
+                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.refresh(&Refresh, window, cx);
+                    }),
+                ),
+                cx,
+            ),
+            _ => self.bar_item(Item::EditLayout, edit_layout_button(), cx),
+        };
+        if self.display.bar.shows(item) {
+            el
+        } else {
+            div().opacity(0.35).child(el).into_any_element()
+        }
     }
 
     /// `el`, the pane bar's button for `item`, with the right click that opens its menu.
@@ -222,8 +224,29 @@ impl Explorer {
     /// The buttons of `region` drawn in this pane now, in their order, whether or not they fit
     /// (what folds into "⋯" keeps its place): where Shift+Alt and "Move left" or "Move right"
     /// move a button among them.
-    pub(super) fn bar_shown(&self, region: Region) -> Vec<Item> {
+    pub(super) fn bar_shown(&self, item: Item) -> Vec<Item> {
         let bar = &self.display.bar;
+        let region = item.region();
+        if let Some(rows) = &bar.rows
+            && let Some(place) = rows.place(item)
+        {
+            let actions = self.actions_present();
+            return rows
+                .row(place)
+                .iter()
+                .copied()
+                .filter(|i| {
+                    (bar.shows(*i) || *i == Item::View)
+                        && match i {
+                            Item::Sort => !self.search.mode,
+                            Item::Sync => self.pane.pair_toggles && !self.locked,
+                            Item::Compare => self.pane.pair_toggles,
+                            i if i.region() == Region::PaneActions => actions.contains(i),
+                            _ => true,
+                        }
+                })
+                .collect();
+        }
         match region {
             Region::PaneActions => {
                 let present = self.actions_present();
@@ -250,7 +273,7 @@ impl Explorer {
                 .collect(),
             // The navigation group's buttons put here, which move among themselves.
             Region::Nav => bar.nav.iter().copied().filter(|i| bar.shows(*i)).collect(),
-            Region::Sidebar => Vec::new(),
+            Region::Sidebar | Region::Fields => Vec::new(),
         }
     }
 
@@ -262,7 +285,7 @@ impl Explorer {
         by_key: bool,
         cx: &mut Context<Self>,
     ) {
-        let shown = item.map_or_else(Vec::new, |item| self.bar_shown(item.region()));
+        let shown = item.map_or_else(Vec::new, |item| self.bar_shown(item));
         cx.emit(ExplorerEvent::LayoutMenu {
             item,
             shown,
@@ -283,7 +306,7 @@ impl Explorer {
         let Some(item) = Item::of_button(id).filter(|item| item.orderable()) else {
             return false;
         };
-        let shown = self.bar_shown(item.region());
+        let shown = self.bar_shown(item);
         let mut moved = None;
         SettingsStore::global(cx).update(cx, |s, cx| {
             s.update(

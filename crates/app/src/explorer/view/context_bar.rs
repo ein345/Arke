@@ -104,7 +104,7 @@ impl Explorer {
                 }),
             )
             .w_full()
-            .map(|d| Self::search_box_presses(d, collapsed, summary, !in_path, cx))
+            .map(|d| Self::search_box_presses(d, collapsed, summary, !in_path && self.display.bar.rows.as_ref().is_none_or(|rows| !rows.pane.contains(&Item::Search)) && !super::super::tabs_in_title_bar(cx), cx))
             .overflow_hidden()
             .when(collapsed, |d| {
                 d.tooltip_below(if self.query.is_empty() {
@@ -270,46 +270,13 @@ impl Explorer {
     /// The folder's info that never folds: the comparison's chip, paste and new folder (in the
     /// order arranged, unless hidden), measured for the row (#474).
     fn render_folder_buttons(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let (can_paste, can_new) = self.folder_buttons();
-        let mut buttons: Vec<AnyElement> = Vec::new();
-        for item in &self.display.bar.actions {
-            if !self.display.bar.shows(*item) {
-                continue;
-            }
-            match item {
-                Item::Paste if can_paste => buttons.push(self.bar_item(
-                    Item::Paste,
-                    action_button(
-                        "paste",
-                        Icon::Paste,
-                        t!("ctx.paste"),
-                        Tone::Normal,
-                        compact,
-                        cx.listener(|this, _: &ClickEvent, w, cx| {
-                            this.paste_files(&PasteFiles, w, cx);
-                        }),
-                    ),
-                    cx,
-                )),
-                // Regular button, not accent: new folder isn't common enough to be the loudest
-                // thing on screen.
-                Item::NewFolder if can_new => buttons.push(self.bar_item(
-                    Item::NewFolder,
-                    action_button(
-                        "new-folder",
-                        Icon::FolderPlus,
-                        t!("ctx.new_folder"),
-                        Tone::Normal,
-                        compact,
-                        cx.listener(|this, _: &ClickEvent, w, cx| {
-                            this.new_folder(&NewFolder, w, cx);
-                        }),
-                    ),
-                    cx,
-                )),
-                _ => {}
-            }
-        }
+        let buttons = self
+            .display
+            .bar
+            .actions
+            .iter()
+            .filter_map(|item| self.folder_button(*item, compact, cx))
+            .collect::<Vec<_>>();
         div()
             .relative()
             .child(slot_probe(&self.row_slots.rest))
@@ -319,6 +286,54 @@ impl Explorer {
             .gap(theme::s_4())
             .children(self.render_compare_chip(cx))
             .children(buttons)
+    }
+
+    fn folder_button(
+        &self,
+        item: Item,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.display.bar.shows(item) {
+            return None;
+        }
+        if !matches!(item, Item::Paste | Item::NewFolder) {
+            return None;
+        }
+        let (can_paste, can_new) = self.folder_buttons();
+        match item {
+            Item::Paste if can_paste => Some(self.bar_item(
+                Item::Paste,
+                action_button(
+                    "paste",
+                    Icon::Paste,
+                    t!("ctx.paste"),
+                    Tone::Normal,
+                    compact,
+                    cx.listener(|this, _: &ClickEvent, w, cx| {
+                        this.paste_files(&PasteFiles, w, cx);
+                    }),
+                ),
+                cx,
+            )),
+            // Regular button, not accent: new folder isn't common enough to be the loudest
+            // thing on screen.
+            Item::NewFolder if can_new => Some(self.bar_item(
+                Item::NewFolder,
+                action_button(
+                    "new-folder",
+                    Icon::FolderPlus,
+                    t!("ctx.new_folder"),
+                    Tone::Normal,
+                    compact,
+                    cx.listener(|this, _: &ClickEvent, w, cx| {
+                        this.new_folder(&NewFolder, w, cx);
+                    }),
+                ),
+                cx,
+            )),
+            _ => None,
+        }
     }
 
     /// View tools: sort, details/icons/columns with the view options flyout, synchronized
@@ -334,58 +349,17 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let bar = &self.display.bar;
-        // Split panes are half width: the switcher is always folded into the view options button
-        // there (the flyout has the same choices), leaving room for Copy to/Move to. Hidden, View
-        // options stands in for it too.
-        let switcher = fold.switcher() && !self.pane.split && bar.shows(Item::View);
         let mut tools: Vec<AnyElement> = Vec::new();
         if fold.tools_more() {
             tools.push(more_button("row-more", cx).into_any_element());
         }
-        for item in &bar.tools {
-            let shown = bar.shows(*item);
-            match item {
-                // Search results keep their own order (relevance, or their headers).
-                Item::Sort if shown && !self.search.mode && !fold.sort_folded() => {
-                    let sort = self.render_sort_options(window, cx);
-                    tools.push(self.bar_item(Item::Sort, sort, cx));
-                }
-                Item::View if switcher => {
-                    let views = self.render_view_switcher(window, cx).into_any_element();
-                    tools.push(self.bar_item(Item::View, views, cx));
-                }
-                // View options, which is never hidden: its right click is the bar's own menu.
-                Item::View => tools.push(self.render_view_options(false, window, cx)),
-                Item::Sync
-                    if shown
-                        && self.pane.pair_toggles
-                        && !self.locked
-                        && !fold.toggles_folded() =>
-                {
-                    let sync = self.render_sync_toggle(cx);
-                    tools.push(self.bar_item(Item::Sync, sync, cx));
-                }
-                Item::Compare if shown && self.pane.pair_toggles && !fold.toggles_folded() => {
-                    let compare = self.render_compare_toggle(cx);
-                    tools.push(self.bar_item(Item::Compare, compare, cx));
-                }
-                Item::Preview if shown => {
-                    let preview = preview_button(self.display.preview_pane, cx);
-                    tools.push(self.bar_item(Item::Preview, preview, cx));
-                }
-                Item::Split if shown => {
-                    let split = split_button(
-                        self.pane.split,
-                        cx.listener(|_, _: &ClickEvent, _, cx| {
-                            cx.emit(ExplorerEvent::ToggleSplit);
-                        }),
-                    );
-                    tools.push(self.bar_item(Item::Split, split, cx));
-                }
-                _ => {}
-            }
-        }
+        tools.extend(
+            self.display
+                .bar
+                .tools
+                .iter()
+                .filter_map(|item| self.view_tool(*item, fold, window, cx)),
+        );
         let tools = div()
             .relative()
             .child(self.tools_probe())
@@ -404,6 +378,90 @@ impl Explorer {
             cx,
         )
         .id("view-tools")
+    }
+
+    fn view_tool(
+        &self,
+        item: Item,
+        fold: &RowLayout,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let shown = self.display.bar.shows(item);
+        let switcher = shown && fold.switcher() && !self.pane.split;
+        match item {
+            // Search results keep their own order (relevance, or their headers).
+            Item::Sort if shown && !self.search.mode && !fold.sort_folded() => {
+                let sort = self.render_sort_options(window, cx);
+                Some(self.bar_item(Item::Sort, sort, cx))
+            }
+            Item::View if switcher => {
+                let views = self.render_view_switcher(window, cx).into_any_element();
+                Some(self.bar_item(Item::View, views, cx))
+            }
+            // View options, which is never hidden: its right click is the bar's own menu.
+            Item::View => Some(self.render_view_options(false, window, cx)),
+            Item::Sync
+                if shown && self.pane.pair_toggles && !self.locked && !fold.toggles_folded() =>
+            {
+                let sync = self.render_sync_toggle(cx);
+                Some(self.bar_item(Item::Sync, sync, cx))
+            }
+            Item::Compare if shown && self.pane.pair_toggles && !fold.toggles_folded() => {
+                let compare = self.render_compare_toggle(cx);
+                Some(self.bar_item(Item::Compare, compare, cx))
+            }
+            Item::Preview if shown => {
+                let preview = preview_button(self.display.preview_pane, cx);
+                Some(self.bar_item(Item::Preview, preview, cx))
+            }
+            Item::Split if shown => {
+                let split = split_button(
+                    self.pane.split,
+                    cx.listener(|_, _: &ClickEvent, _, cx| {
+                        cx.emit(ExplorerEvent::ToggleSplit);
+                    }),
+                );
+                Some(self.bar_item(Item::Split, split, cx))
+            }
+            _ => None,
+        }
+    }
+
+    /// A context button at its chosen position in either bar.
+    pub(in crate::explorer) fn arranged_button(
+        &self,
+        item: Item,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if item.region() == crate::layout::Region::PaneTools {
+            let tools = if self.compact_bar() {
+                fold::Tools::ViewButton
+            } else {
+                fold::Tools::All
+            };
+            let fold = RowLayout {
+                tools,
+                selection: None,
+                in_more: false,
+                squeezed: false,
+            };
+            return self.view_tool(item, &fold, window, cx);
+        }
+        if self.search.mode || self.selection.is_empty() {
+            return self.folder_button(item, true, cx);
+        }
+        if !self.actions_present().contains(&item) || !self.display.bar.shows(item) {
+            return None;
+        }
+        let button = if item == Item::Peer {
+            self.render_peer_actions(false, (true, true), false, cx)?
+                .into_any_element()
+        } else {
+            self.selection_button(Act::of(item)?, cx)?
+        };
+        Some(self.bar_item(item, button, cx))
     }
 
     /// Details, Icons, Columns and the photo wall, with the view options flyout's chevron at the
@@ -574,6 +632,17 @@ impl Explorer {
                 Tone::Normal,
                 compact,
                 cx.listener(|this, _: &ClickEvent, w, cx| this.copy_files(&CopyFiles, w, cx)),
+            )
+            .into_any_element(),
+            Act::CopyPath => action_button(
+                "sel-copy-path",
+                Icon::CopyPath,
+                t!("menu.copy_path"),
+                Tone::Normal,
+                compact,
+                cx.listener(|this, _: &ClickEvent, w, cx| {
+                    this.copy_as_path(&crate::explorer::CopyAsPath, w, cx)
+                }),
             )
             .into_any_element(),
             Act::Rename => action_button(
@@ -988,6 +1057,7 @@ enum Act {
     Rename,
     Cut,
     Copy,
+    CopyPath,
     MoveToPeer,
     CopyToPeer,
     Delete,
@@ -1001,6 +1071,7 @@ impl Act {
             Self::Rename => Item::Rename,
             Self::Cut => Item::Cut,
             Self::Copy => Item::Copy,
+            Self::CopyPath => Item::CopyPath,
             Self::MoveToPeer | Self::CopyToPeer => Item::Peer,
             Self::Delete => Item::Delete,
         }
@@ -1014,6 +1085,7 @@ impl Act {
             Item::Rename => Self::Rename,
             Item::Cut => Self::Cut,
             Item::Copy => Self::Copy,
+            Item::CopyPath => Self::CopyPath,
             Item::Delete => Self::Delete,
             _ => return None,
         })
@@ -1026,9 +1098,16 @@ impl Act {
 /// Rename; Move to goes before Copy to, as Cut goes before Copy.
 const fn hide_order(peer: bool, count: usize) -> &'static [Act] {
     match (peer, count) {
-        (true, _) => &[Act::MoveToPeer, Act::CopyToPeer, Act::Delete],
-        (false, 1) => &[Act::Open, Act::Rename, Act::Cut, Act::Copy, Act::Delete],
-        (false, _) => &[Act::Open, Act::Cut, Act::Copy, Act::Delete],
+        (true, _) => &[Act::CopyPath, Act::MoveToPeer, Act::CopyToPeer, Act::Delete],
+        (false, 1) => &[
+            Act::Open,
+            Act::Rename,
+            Act::CopyPath,
+            Act::Cut,
+            Act::Copy,
+            Act::Delete,
+        ],
+        (false, _) => &[Act::Open, Act::CopyPath, Act::Cut, Act::Copy, Act::Delete],
     }
 }
 

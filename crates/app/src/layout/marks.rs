@@ -18,6 +18,7 @@ use super::Item;
 /// Something the editor needs to know the place of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Mark {
+    Toolbar,
     /// An arrangeable item where the window draws it: a pane bar button (with its wrapper), Back,
     /// Forward, Refresh and the pen, a sidebar section's heading (Home's and the Shelf's rows,
     /// the tabs' heading).

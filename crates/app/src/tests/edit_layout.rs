@@ -142,7 +142,7 @@ fn edit(cx: &mut VisualTestContext) {
 
 /// The pane bar's actions as stored.
 fn actions(cx: &mut VisualTestContext) -> Vec<String> {
-    current(cx).pane_bar_order.into_iter().take(8).collect()
+    current(cx).pane_bar_order.into_iter().take(9).collect()
 }
 
 /// What screen readers call a pane bar button on the editor's bar: with the state it shows in,
@@ -186,11 +186,12 @@ fn done_keeps_the_changes_and_esc_puts_them_back(cx: &mut TestAppContext) {
             "cut",
             "open",
             "copy",
+            "copy_path",
             "rename",
             "delete"
         ]
     );
-    assert!(told(cx, &crate::layout::moved_text(Item::Cut, 3, 8)));
+    assert!(told(cx, &crate::layout::moved_text(Item::Cut, 3, 9)));
     assert_eq!(focused(cx), Some(cut.clone()), "the keyboard stays on it");
     assert!(
         bounds(cx, "sel-cut").left() < bounds(cx, "sel-open").left(),
@@ -247,6 +248,7 @@ fn a_drag_moves_a_real_button_live_with_an_insertion_line(cx: &mut TestAppContex
         "open",
         "cut",
         "copy",
+        "copy_path",
         "rename",
     ];
     assert_eq!(actions(cx), moved, "in its new place while held");
@@ -259,7 +261,7 @@ fn a_drag_moves_a_real_button_live_with_an_insertion_line(cx: &mut TestAppContex
     settle(cx);
     assert!(!drawn(cx, "layout-insertion"));
     assert_eq!(actions(cx), moved);
-    assert!(told(cx, &crate::layout::moved_text(Item::Delete, 3, 8)));
+    assert!(told(cx, &crate::layout::moved_text(Item::Delete, 3, 9)));
 }
 
 /// With nothing selected, the pane doesn't draw the selection's buttons nor the split view's:
@@ -569,7 +571,7 @@ fn the_dock_pushes_the_content_up_and_the_rest_is_dimmed(cx: &mut TestAppContext
     assert!(bounds(cx, "layout-scrim").bottom() <= dock.top() + px(0.5));
     for region in [
         "layout-region-sidebar",
-        "layout-region-actions",
+        "layout-toolbar",
         "layout-region-nav",
         "layout-pane-bar",
     ] {
@@ -595,7 +597,7 @@ fn the_region_names_stay_apart_and_in_the_window(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open(cx);
     let tags = [
         "layout-region-nav-tag",
-        "layout-region-nav-pane-tag",
+        "layout-region-toolbar-tag",
         "layout-region-sidebar-tag",
         "layout-region-pane-bar-tag",
         "layout-place-pane-bar-tag",
@@ -640,4 +642,56 @@ fn the_region_names_stay_apart_and_in_the_window(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(720.), px(480.)));
     settle(cx);
     check(cx, "short window");
+}
+
+#[gpui::test]
+fn fields_and_selection_buttons_move_between_bars(cx: &mut TestAppContext) {
+    let (_, view, cx) = open(cx);
+    assert!(!drawn(cx, "sel-copy-path"));
+    edit(cx);
+    drag(cx, "layout-piece-address", "layout-piece-search");
+    drag(cx, "layout-piece-search", "layout-piece-up");
+    drag(cx, "layout-piece-copy_path", "layout-piece-address");
+    click(cx, "layout-done");
+    let rows = crate::layout::BarRows::of(&current(cx));
+    assert_eq!(
+        rows.toolbar,
+        [Item::CopyPath, Item::Address, Item::Operations]
+    );
+    assert_eq!(rows.pane[0], Item::Search);
+    assert!(!drawn(cx, "sel-copy-path"));
+    select_one(cx, &view);
+    assert!(over(cx, "arranged-toolbar", "sel-copy-path"));
+    assert!(over(cx, "pane-row", "filter-box"));
+    edit(cx);
+    let grip = bounds(cx, "layout-address-resize").center();
+    cx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::none());
+    for n in [8., 40., 90.] {
+        cx.simulate_mouse_move(
+            grip - point(px(n), px(0.)),
+            Some(MouseButton::Left),
+            Modifiers::none(),
+        );
+        settle(cx);
+    }
+    cx.simulate_mouse_up(
+        grip - point(px(90.), px(0.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    settle(cx);
+    assert!(current(cx).address_width.is_some());
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert_eq!(current(cx).address_width, None);
+    assert_eq!(crate::layout::BarRows::of(&current(cx)), rows);
+    // Reopen with a saved width, as happens when restoring settings at startup.
+    change(cx, |s| s.address_width = Some(240));
+    assert!((bounds(cx, "path-bar").size.width - crate::theme::scaled_px(240.)).abs() < px(2.));
+    change(cx, |s| {
+        s.tab_layout = TabLayout::Horizontal;
+        s.tab_strip_place = TabStripPlace::TitleBar;
+    });
+    assert!(over(cx, "arranged-toolbar", "path-bar"));
+    assert!(over(cx, "pane-row", "filter-box"));
 }

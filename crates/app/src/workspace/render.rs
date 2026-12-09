@@ -394,13 +394,21 @@ impl Workspace {
         // Tabs in the title bar: the window's title row (tabs, window buttons) is over whatever
         // the tab shows, which then has no title row of its own (`title_bar.rs`).
         let content = if Self::tabs_in_title(cx) {
+            let view = self.active_view().clone();
+            let toolbar = self
+                .page_icon(view.entity_id())
+                .is_none()
+                .then(|| view.update(cx, |e, cx| e.separate_toolbar(window, cx)))
+                .flatten();
+            let title = self.render_title_tabs(toolbar.is_none(), window, cx);
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .child(self.render_title_tabs(window, cx))
+                .child(title)
+                .children(toolbar)
                 .child(div().flex().flex_1().min_h_0().child(content))
                 .into_any_element()
         } else {

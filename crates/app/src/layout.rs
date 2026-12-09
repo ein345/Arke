@@ -10,13 +10,9 @@
 //! stored order doesn't name keeps its built-in place after the item before it there, and an
 //! empty list is the built-in order, drawn just as before.
 //!
-//! The pane bar has two segments that are ordered apart (R-3): its actions (the folder's and the
-//! selection's, which take turns) and its view tools. Up, the path bar, View options and "⋯" stay
-//! where they are; the pane bar folds into "⋯" by its own fixed ranks, whatever the order
-//! (`explorer/fold.rs`). Both panes of a split tab share one arrangement. The Shelf moves with the
-//! favorites (R-7). The navigation group's four buttons (Back, Forward, Refresh, the pen) each go
-//! on their own, in any order, to the sidebar's top row or the start of the panes' bars
-//! (`Settings::nav_sidebar_top`, `Settings::nav_pane_bar`, [`move_nav`]).
+//! The default pane bar folds its actions and view tools by rank (`explorer/fold.rs`). The
+//! layout editor can also mix those controls with Up, the address and search fields, and the
+//! operations button across both rows. Both panes of a split share the same arrangement.
 //!
 //! The editing itself is here as plain functions on [`Settings`], so the keyboard (Shift+Alt with
 //! the arrows, #836), the right-click menus and the layout editor (`workspace/edit_layout.rs`)
@@ -58,6 +54,7 @@ pub(crate) enum Area {
 /// A run of items ordered among themselves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Region {
+    Fields,
     /// The navigation group: its order is fixed.
     Nav,
     /// The pane bar's actions, after the path bar.
@@ -71,6 +68,11 @@ pub(crate) enum Region {
 /// Something the user arranges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Item {
+    Up,
+    Address,
+    Search,
+    Operations,
+    CopyPath,
     Back,
     Forward,
     Refresh,
@@ -109,6 +111,7 @@ impl Region {
     /// Its items in their built-in order.
     pub(crate) const fn items(self) -> &'static [Item] {
         match self {
+            Self::Fields => &[Item::Up, Item::Address, Item::Search, Item::Operations],
             Self::Nav => &[Item::Back, Item::Forward, Item::Refresh, Item::EditLayout],
             Self::PaneActions => &[
                 Item::Paste,
@@ -117,6 +120,7 @@ impl Region {
                 Item::Open,
                 Item::Cut,
                 Item::Copy,
+                Item::CopyPath,
                 Item::Rename,
                 Item::Delete,
             ],
@@ -191,7 +195,12 @@ impl Area {
 
 impl Item {
     /// Every item.
-    pub(crate) const ALL: [Self; 24] = [
+    pub(crate) const ALL: [Self; 29] = [
+        Self::Up,
+        Self::Address,
+        Self::Search,
+        Self::Operations,
+        Self::CopyPath,
         Self::Back,
         Self::Forward,
         Self::Refresh,
@@ -221,6 +230,11 @@ impl Item {
     /// Its stable key in the settings.
     pub(crate) const fn key(self) -> &'static str {
         match self {
+            Self::Up => "up",
+            Self::Address => "address",
+            Self::Search => "search",
+            Self::Operations => "operations",
+            Self::CopyPath => "copy_path",
             Self::Back => "back",
             Self::Forward => "forward",
             Self::Refresh => "refresh",
@@ -251,6 +265,8 @@ impl Item {
     /// The region it is in.
     pub(crate) const fn region(self) -> Region {
         match self {
+            Self::Up | Self::Address | Self::Search | Self::Operations => Region::Fields,
+            Self::CopyPath => Region::PaneActions,
             Self::Back | Self::Forward | Self::Refresh | Self::EditLayout => Region::Nav,
             Self::Paste
             | Self::NewFolder
@@ -276,7 +292,16 @@ impl Item {
     /// to the history; so do the tabs, which are what is open (moving them on top is the tab
     /// strip's own button).
     pub(crate) const fn hideable(self) -> bool {
-        !matches!(self, Self::Back | Self::Forward | Self::Tabs)
+        !matches!(
+            self,
+            Self::Back
+                | Self::Forward
+                | Self::Tabs
+                | Self::Up
+                | Self::Address
+                | Self::Search
+                | Self::Operations
+        )
     }
 
     /// Whether it moves among the others of its region (for the navigation group's buttons,
@@ -288,6 +313,11 @@ impl Item {
     /// Its name in menus and in what screen readers are told.
     pub(crate) fn name(self) -> Cow<'static, str> {
         match self {
+            Self::Up => t!("nav.up"),
+            Self::Address => t!("layout.path_box"),
+            Self::Search => t!("layout.search_box"),
+            Self::Operations => t!("ops.center_title"),
+            Self::CopyPath => t!("menu.copy_path"),
             Self::Back => t!("layout.back"),
             Self::Forward => t!("layout.forward"),
             Self::Refresh => t!("layout.refresh"),
@@ -352,6 +382,7 @@ impl Item {
             "sel-open" => Self::Open,
             "sel-cut" => Self::Cut,
             "sel-copy" => Self::Copy,
+            "sel-copy-path" => Self::CopyPath,
             "sel-rename" => Self::Rename,
             "sel-delete" => Self::Delete,
             "sort-options" => Self::Sort,
@@ -371,7 +402,7 @@ impl Item {
 /// The stored order of `region`.
 fn stored(region: Region, s: &Settings) -> &[String] {
     match region {
-        Region::Nav => &[],
+        Region::Nav | Region::Fields => &[],
         Region::PaneActions | Region::PaneTools => &s.pane_bar_order,
         Region::Sidebar => &s.sidebar_order,
     }
@@ -435,7 +466,7 @@ fn store(s: &mut Settings, region: Region, order: &[Item]) {
     let keys =
         |items: &[Item]| -> Vec<String> { items.iter().map(|i| i.key().to_owned()).collect() };
     match region {
-        Region::Nav => {}
+        Region::Nav | Region::Fields => {}
         Region::Sidebar => {
             s.sidebar_order = if order == region.items() {
                 Vec::new()
@@ -463,6 +494,7 @@ fn store(s: &mut Settings, region: Region, order: &[Item]) {
 /// Whether `item` was taken off.
 pub(crate) fn is_hidden(item: Item, s: &Settings) -> bool {
     match item.region() {
+        Region::Fields => false,
         Region::Nav => s.nav_hidden.iter().any(|k| k == item.key()),
         Region::PaneActions | Region::PaneTools => {
             s.pane_bar_hidden.iter().any(|k| k == item.key())
@@ -576,6 +608,7 @@ pub(crate) fn set_hidden(s: &mut Settings, item: Item, hidden: bool) {
         return;
     }
     let list = match item.region() {
+        Region::Fields => return,
         Region::Nav => &mut s.nav_hidden,
         Region::PaneActions | Region::PaneTools => &mut s.pane_bar_hidden,
         Region::Sidebar => {
@@ -627,6 +660,17 @@ pub(crate) fn move_to(
         return None;
     }
     let passed = shown[place];
+    if !s.bar_rows.is_empty() {
+        let rows = BarRows::of(s);
+        if let Some(row) = rows.place(item)
+            && rows.place(passed) == Some(row)
+        {
+            let all = rows.row(row);
+            let index = all.iter().position(|i| *i == passed)? + usize::from(place > at);
+            BarRows::insert(s, item, row, all.get(index).copied())?;
+            return Some((place, shown.len()));
+        }
+    }
     let region = item.region();
     if region == Region::Nav {
         // Among the buttons at its place: before the one passed, or after it.
@@ -680,7 +724,12 @@ pub(crate) fn is_builtin(area: Area, s: &Settings) -> bool {
         Area::Nav => {
             s.nav_hidden.is_empty() && s.nav_sidebar_top.is_empty() && s.nav_pane_bar.is_empty()
         }
-        Area::PaneBar => s.pane_bar_order.is_empty() && s.pane_bar_hidden.is_empty(),
+        Area::PaneBar => {
+            s.pane_bar_order.is_empty()
+                && s.pane_bar_hidden.is_empty()
+                && s.bar_rows.is_empty()
+                && s.address_width.is_none()
+        }
         Area::Sidebar => s.sidebar_order.is_empty() && s.hidden_sections.is_empty(),
     }
 }
@@ -695,6 +744,8 @@ pub(crate) struct Saved {
     pane: Vec<String>,
     hidden: Vec<String>,
     sections: Vec<SidebarSection>,
+    rows: Vec<String>,
+    address_width: Option<u16>,
 }
 
 impl Saved {
@@ -707,6 +758,8 @@ impl Saved {
                 s.nav_pane_bar.clone_from(&self.pane);
             }
             Area::PaneBar => {
+                s.bar_rows.clone_from(&self.rows);
+                s.address_width = self.address_width;
                 s.pane_bar_order.clone_from(&self.order);
                 s.pane_bar_hidden.clone_from(&self.hidden);
             }
@@ -729,6 +782,8 @@ pub(crate) fn reset(s: &mut Settings, area: Area) -> Saved {
         pane: Vec::new(),
         hidden: Vec::new(),
         sections: Vec::new(),
+        rows: Vec::new(),
+        address_width: None,
     }
     .restore(s);
     saved
@@ -738,6 +793,16 @@ pub(crate) fn reset(s: &mut Settings, area: Area) -> Saved {
 fn save(s: &Settings, area: Area) -> Saved {
     Saved {
         area,
+        rows: if area == Area::PaneBar {
+            s.bar_rows.clone()
+        } else {
+            Vec::new()
+        },
+        address_width: if area == Area::PaneBar {
+            s.address_width
+        } else {
+            None
+        },
         order: match area {
             Area::Nav => s.nav_sidebar_top.clone(),
             Area::PaneBar => s.pane_bar_order.clone(),
@@ -801,10 +866,115 @@ pub(crate) fn is_all_builtin(s: &Settings) -> bool {
     Snapshot::of(s) == Snapshot::of(&Settings::default())
 }
 
+/// Current toolbar and pane bar, including controls that are temporarily hidden.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BarRows {
+    pub(crate) toolbar: Vec<Item>,
+    pub(crate) pane: Vec<Item>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BarPlace {
+    Toolbar,
+    Pane,
+}
+
+impl BarRows {
+    pub(crate) fn of(s: &Settings) -> Self {
+        let toolbar = vec![Item::Search, Item::Operations];
+        let mut pane = nav_order(NavPlace::PaneBar, s);
+        pane.extend([Item::Up, Item::Address]);
+        pane.extend(order(Region::PaneActions, s));
+        pane.extend(order(Region::PaneTools, s));
+        let Some(split) = s.bar_rows.iter().position(|key| key == "|") else {
+            return Self { toolbar, pane };
+        };
+        let known: Vec<_> = toolbar.iter().chain(&pane).copied().collect();
+        let mut seen = Vec::new();
+        let mut decode = |keys: &[String]| -> Vec<Item> {
+            keys.iter()
+                .filter_map(|key| {
+                    let item = *known.iter().find(|i| i.key() == key)?;
+                    if seen.contains(&item) {
+                        return None;
+                    }
+                    seen.push(item);
+                    Some(item)
+                })
+                .collect()
+        };
+        let mut top = decode(&s.bar_rows[..split]);
+        let mut lower = decode(&s.bar_rows[split + 1..]);
+        top.extend(toolbar.into_iter().filter(|i| !seen.contains(i)));
+        lower.extend(pane.into_iter().filter(|i| !seen.contains(i)));
+        Self {
+            toolbar: top,
+            pane: lower,
+        }
+    }
+
+    pub(crate) fn row(&self, place: BarPlace) -> &[Item] {
+        match place {
+            BarPlace::Toolbar => &self.toolbar,
+            BarPlace::Pane => &self.pane,
+        }
+    }
+
+    pub(crate) fn place(&self, item: Item) -> Option<BarPlace> {
+        [BarPlace::Toolbar, BarPlace::Pane]
+            .into_iter()
+            .find(|p| self.row(*p).contains(&item))
+    }
+
+    pub(crate) fn insert(
+        s: &mut Settings,
+        item: Item,
+        place: BarPlace,
+        before: Option<Item>,
+    ) -> Option<(usize, usize)> {
+        if before == Some(item) {
+            return None;
+        }
+        if item.region() == Region::Nav && nav_item_place(item, s) == NavPlace::SidebarTop {
+            move_nav(
+                s,
+                item,
+                NavPlace::PaneBar,
+                before.filter(|i| i.region() == Region::Nav),
+            );
+        }
+        let mut rows = Self::of(s);
+        rows.place(item)?;
+        rows.toolbar.retain(|i| *i != item);
+        rows.pane.retain(|i| *i != item);
+        let dest = match place {
+            BarPlace::Toolbar => &mut rows.toolbar,
+            BarPlace::Pane => &mut rows.pane,
+        };
+        let ix = match before {
+            Some(other) => dest.iter().position(|i| *i == other)?,
+            None => dest.len(),
+        };
+        dest.insert(ix, item);
+        let len = dest.len();
+        s.bar_rows = rows
+            .toolbar
+            .iter()
+            .map(|i| i.key())
+            .chain(["|"])
+            .chain(rows.pane.iter().map(|i| i.key()))
+            .map(str::to_owned)
+            .collect();
+        Some((ix, len))
+    }
+}
+
 /// The pane bar's arrangement as a pane draws it, worked out when the settings change
 /// (`Explorer::on_settings_changed`), not on every frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Bar {
+    pub(crate) rows: Option<BarRows>,
+    pub(crate) address_width: Option<u16>,
     /// The actions in their order.
     pub(crate) actions: Vec<Item>,
     /// The view tools in their order.
@@ -823,6 +993,8 @@ impl Bar {
     /// The arrangement in `s`.
     pub(crate) fn of(s: &Settings) -> Self {
         Self {
+            rows: (!s.bar_rows.is_empty() || s.address_width.is_some()).then(|| BarRows::of(s)),
+            address_width: s.address_width,
             actions: order(Region::PaneActions, s),
             tools: order(Region::PaneTools, s),
             hidden: Item::ALL
@@ -929,6 +1101,7 @@ mod tests {
                 "open",
                 "cut",
                 "copy",
+                "copy_path",
                 "rename"
             ]
         );
@@ -964,6 +1137,7 @@ mod tests {
                 "open",
                 "cut",
                 "copy",
+                "copy_path",
                 "delete",
                 "rename"
             ]
@@ -989,6 +1163,7 @@ mod tests {
                 "open",
                 "cut",
                 "copy",
+                "copy_path",
                 "rename"
             ]
         );
@@ -1037,7 +1212,7 @@ mod tests {
     fn an_item_moves_to_a_place_among_the_ones_drawn() {
         let mut s = Settings::default();
         let shown = Region::PaneActions.items();
-        assert_eq!(move_to(&mut s, Item::Delete, shown, 3), Some((3, 8)));
+        assert_eq!(move_to(&mut s, Item::Delete, shown, 3), Some((3, 9)));
         assert_eq!(
             keys(&order(Region::PaneActions, &s)),
             [
@@ -1048,18 +1223,19 @@ mod tests {
                 "open",
                 "cut",
                 "copy",
+                "copy_path",
                 "rename"
             ]
         );
         let shown = order(Region::PaneActions, &s);
-        assert_eq!(move_to(&mut s, Item::Paste, &shown, 5), Some((5, 8)));
+        assert_eq!(move_to(&mut s, Item::Paste, &shown, 5), Some((5, 9)));
         assert_eq!(
             keys(&order(Region::PaneActions, &s))[..6],
             ["new_folder", "peer", "delete", "open", "cut", "paste"]
         );
         let shown = order(Region::PaneActions, &s);
         assert_eq!(move_to(&mut s, Item::Paste, &shown, 5), None);
-        assert_eq!(move_to(&mut s, Item::Paste, &shown, 8), None);
+        assert_eq!(move_to(&mut s, Item::Paste, &shown, shown.len()), None);
         assert_eq!(move_to(&mut s, Item::Refresh, &[Item::Refresh], 0), None);
     }
 

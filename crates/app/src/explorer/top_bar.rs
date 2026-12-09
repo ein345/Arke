@@ -44,6 +44,10 @@ use super::scope::Scope;
 use super::{Explorer, ExplorerEvent, FocusFilter, GoUp};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::layout::{
+    BarPlace, Item,
+    marks::{self, Mark},
+};
 use crate::theme;
 use crate::workspace::TooltipBelowExt as _;
 
@@ -172,6 +176,7 @@ pub(crate) struct TitleLayout {
 /// Title row state kept between frames.
 #[derive(Default)]
 pub(crate) struct TopRow {
+    arranged_search: Rc<Cell<Bounds<Pixels>>>,
     /// What the search box did at the last render, and the width it was drawn at.
     last: Option<(SearchBox, Pixels)>,
     /// A width change in progress: the offset from the new width it started at, and when.
@@ -369,46 +374,59 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let state = self.search_box_state(window, cx);
-        let content = self.search_content_width(window, cx);
-        let width = self.search_box_width(state, content, title, window);
-        self.sync_search_placeholder(width, window, cx);
-        // Centered on the row, kept between the buttons on either side.
-        let row = title.row.get();
-        let middle = title.middle.get();
-        let lead = (row.size.width > px(0.) && middle.size.width > px(0.)).then(|| {
-            let centered = row.left() + (row.size.width - width) / 2.;
-            let last = (middle.right() - width).max(middle.left());
-            centered.clamp(middle.left(), last) - middle.left()
-        });
-        // Where the pages put their search box in their own title row (`title_search_place`).
-        if let Some(lead) = lead {
-            let place = (middle.left() - row.left() + lead, width);
-            cx.default_global::<PathBoxSlot>().title.set(Some(place));
-        }
         let mut controls: Vec<AnyElement> = Vec::new();
-        controls.push(
-            div()
-                .id("title-middle")
-                .relative()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .items_center()
-                .child(measure(&title.middle))
-                .child(match lead {
-                    Some(lead) => Self::title_drag("search-lead", cx).w(lead),
-                    None => Self::title_drag("search-lead", cx).flex_1(),
-                })
-                .child(self.render_search(state, width, window, cx))
-                .child(Self::title_drag("search-trail", cx).flex_1())
+        if self
+            .display
+            .bar
+            .rows
+            .as_ref()
+            .is_some_and(|r| r.toolbar != [Item::Search, Item::Operations])
+        {
+            controls.push(self.render_arranged_row(BarPlace::Toolbar, window, cx));
+        } else {
+            let state = self.search_box_state(window, cx);
+            let content = self.search_content_width(window, cx);
+            let width = self.search_box_width(state, content, title, window);
+            self.sync_search_placeholder(width, window, cx);
+            // Centered on the row, kept between the buttons on either side.
+            let row = title.row.get();
+            let middle = title.middle.get();
+            let lead = (row.size.width > px(0.) && middle.size.width > px(0.)).then(|| {
+                let centered = row.left() + (row.size.width - width) / 2.;
+                let last = (middle.right() - width).max(middle.left());
+                centered.clamp(middle.left(), last) - middle.left()
+            });
+            // Where the pages put their search box in their own title row (`title_search_place`).
+            if let Some(lead) = lead {
+                let place = (middle.left() - row.left() + lead, width);
+                cx.default_global::<PathBoxSlot>().title.set(Some(place));
+            }
+            controls.push(
+                marks::mark(
+                    div()
+                        .id("title-middle")
+                        .relative()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .items_center()
+                        .child(measure(&title.middle))
+                        .child(match lead {
+                            Some(lead) => Self::title_drag("search-lead", cx).w(lead),
+                            None => Self::title_drag("search-lead", cx).flex_1(),
+                        })
+                        .child(self.render_search(state, width, window, cx))
+                        .child(Self::title_drag("search-trail", cx).flex_1()),
+                    Mark::Toolbar,
+                )
                 .into_any_element(),
-        );
-        controls.extend(
-            self.render_op_center(window, cx)
-                .map(IntoElement::into_any_element),
-        );
+            );
+            controls.extend(
+                self.render_op_center(window, cx)
+                    .map(IntoElement::into_any_element),
+            );
+        }
         // The window buttons and the space after them, which the bands above and below the
         // controls leave alone (maximized, the buttons reach up to the screen edge).
         let caption_w = theme::h_ctl() * 3. + theme::s_2() * 2. + theme::s_8();
@@ -446,6 +464,16 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.render_op_center(window, cx)
+    }
+
+    /// Folder toolbar when the tabs occupy the window title row.
+    pub(crate) fn separate_toolbar(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        (self.display.bar.rows.is_some() || marks::on())
+            .then(|| self.render_arranged_row(BarPlace::Toolbar, window, cx))
     }
 
     /// The search box with the pane's commands (it's drawn in the title row, outside the pane).
@@ -529,6 +557,9 @@ impl Explorer {
     ) -> AnyElement {
         // The bar is the pane's own again, not Home's.
         self.path_bar.home = None;
+        if self.display.bar.rows.is_some() {
+            return self.render_arranged_row(BarPlace::Pane, window, cx);
+        }
         // From a drive's root Up goes to Home (#878).
         let can_up = self.can_go_up();
         // How the row fits (#388, #474, #528), from the pane's width alone: the path bar keeps
@@ -624,6 +655,152 @@ impl Explorer {
             .child(super::view::buttons::vertical_divider())
             .child(view)
             .into_any_element()
+    }
+
+    /// Draws the same real controls in the order saved in the layout editor.
+    pub(super) fn render_arranged_row(
+        &mut self,
+        place: BarPlace,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let upper = place == BarPlace::Toolbar;
+        let mut items = self.display.bar.rows.as_ref().map_or_else(
+            || vec![Item::Search, Item::Operations],
+            |rows| rows.row(place).to_vec(),
+        );
+        if !upper && theme::sidebar_gone() {
+            let mut nav = self.display.bar.nav_drawn(false);
+            nav.retain(|i| !self.display.bar.nav.contains(i));
+            items.splice(0..0, nav);
+        }
+        let held = self.toolbar.focus.is_focused(window);
+        if upper {
+            self.toolbar
+                .begin_lead(held, held && window.last_input_was_keyboard());
+        } else {
+            self.toolbar
+                .begin(held, held && window.last_input_was_keyboard());
+            self.row_fold.row = None;
+        }
+        let pane = cx.entity().downgrade();
+        let id = if upper {
+            "arranged-toolbar"
+        } else {
+            "pane-row"
+        };
+        let mut row = Self::bar_space(div(), cx)
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .overflow_x_scroll()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(theme::s_4())
+            .px(theme::s_6())
+            .min_w_0()
+            .h(theme::h_ctx())
+            .a11y(
+                gpui::Role::Toolbar,
+                if upper {
+                    t!("layout.toolbar")
+                } else {
+                    t!("layout.place_pane_bar")
+                },
+            )
+            .when(!upper && held, |d| {
+                d.key_context("Toolbar")
+                    .track_focus(&self.toolbar.focus)
+                    .on_key_down(cx.listener(Self::toolbar_key))
+                    .on_click(move |event, window, cx| {
+                        Self::toolbar_press(&pane, event, window, cx)
+                    })
+            })
+            .when(upper && !tabs_in_title_bar(cx), |d| d.flex_1())
+            .when(!upper || tabs_in_title_bar(cx), |d| d.flex_none());
+        if !upper && self.selection.is_empty() {
+            row = row.children(self.render_compare_chip(cx));
+        }
+        for item in items {
+            let el = match item {
+                Item::Up => super::ghost_button(
+                    "up",
+                    Icon::ArrowUp,
+                    self.can_go_up(),
+                    t!("nav.up"),
+                    cx.listener(|this, _: &ClickEvent, w, cx| this.go_up(&GoUp, w, cx)),
+                )
+                .into_any_element(),
+                Item::Address => {
+                    let compact = self.path_bar.slot.get() < path_compact_below();
+                    let path = self.render_path_slot(compact, false, window, cx);
+                    div()
+                        .id("arranged-address")
+                        .when(upper, |d| Self::root_actions(d.key_context("Explorer"), cx))
+                        .flex()
+                        .min_w(theme::h_ctl() * 2.)
+                        .h_full()
+                        .map(|d| match self.display.bar.address_width {
+                            Some(w) => d.w(theme::scaled_px(f32::from(w))).flex_shrink(1.),
+                            None => d.flex_1(),
+                        })
+                        .child(path)
+                        .into_any_element()
+                }
+                Item::Search => {
+                    let state = self.search_box_state(window, cx);
+                    let width = self
+                        .top_row
+                        .arranged_search
+                        .get()
+                        .size
+                        .width
+                        .max(theme::h_ctl());
+                    self.sync_search_placeholder(width, window, cx);
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w(theme::h_ctl())
+                        .max_w(search_rest_max())
+                        .child(measure(&self.top_row.arranged_search))
+                        .child(self.render_search(state, width, window, cx))
+                        .into_any_element()
+                }
+                Item::Operations => {
+                    if let Some(el) = self.render_op_center(window, cx) {
+                        el
+                    } else {
+                        continue;
+                    }
+                }
+                i if i.region() == crate::layout::Region::Nav && self.display.bar.shows(i) => {
+                    self.pane_nav_button(i, cx)
+                }
+                i => {
+                    if let Some(el) = self.arranged_button(i, window, cx) {
+                        el
+                    } else {
+                        continue;
+                    }
+                }
+            };
+            row = row.child(el);
+        }
+        if upper {
+            if !tabs_in_title_bar(cx) {
+                row = row.child(
+                    Self::title_drag("arranged-title-drag", cx)
+                        .flex_grow(1.)
+                        .min_w(theme::s_8()),
+                );
+            }
+            if self.pane.active || !self.pane.split {
+                row = marks::mark(row, Mark::Toolbar);
+            }
+        } else if self.toolbar.end() {
+            window.request_animation_frame();
+        }
+        row.into_any_element()
     }
 
     /// The Home page's first row (#479), drawn by the workspace over this pane: the pane row's Up

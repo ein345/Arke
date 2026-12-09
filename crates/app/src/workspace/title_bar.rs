@@ -178,16 +178,24 @@ impl Workspace {
 
     /// The window's title row with the tab strip in it (see the module docs), over the panes or
     /// the page the active tab shows.
-    pub(super) fn render_title_tabs(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_title_tabs(
+        &self,
+        show_ops: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let cells = self.strip.title.clone();
         let fold = self.title_fold();
         let edges = tabstrip::StripEdges::of(&self.strip.scroll);
         // The list shows the tabs that don't fit, and what the row had no room for.
         let list = edges.overflow || !fold.workspaces || !fold.new_tab;
-        let ops = self
-            .active_view()
-            .clone()
-            .update(cx, |e, cx| e.render_title_ops(window, cx));
+        let ops = show_ops
+            .then(|| {
+                self.active_view()
+                    .clone()
+                    .update(cx, |e, cx| e.render_title_ops(window, cx))
+            })
+            .flatten();
         // The window buttons and the space after them, which the bands above and below the
         // controls leave alone (maximized, the buttons reach up to the screen edge).
         let caption_w = theme::h_ctl() * 3. + theme::s_2() * 2. + theme::s_8() * 2.;

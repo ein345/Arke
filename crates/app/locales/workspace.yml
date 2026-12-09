@@ -2181,6 +2181,28 @@ layout.hidden_tag:
   ru: "Скрыто, щелкните, чтобы показать"
   fr: "Masqué, cliquez pour afficher"
   ko: "숨김, 클릭하여 표시"
+layout.toolbar:
+  en: Toolbar
+  zh-CN: 工具栏
+  zh-TW: 工具列
+  de: Werkzeugleiste
+  es: Barra de herramientas
+  pt-BR: Barra de ferramentas
+  ja: ツールバー
+  ru: Панель инструментов
+  fr: Barre d’outils
+  ko: 도구 모음
+layout.search_box:
+  en: Search box
+  zh-CN: 搜索栏
+  zh-TW: 搜尋列
+  de: Suchfeld
+  es: Cuadro de búsqueda
+  pt-BR: Caixa de pesquisa
+  ja: 検索ボックス
+  ru: Поле поиска
+  fr: Champ de recherche
+  ko: 검색창
 layout.path_box:
   en: "Path"
   zh-TW: "地址欄"

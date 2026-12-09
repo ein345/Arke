@@ -1120,7 +1120,9 @@ impl DisplayPrefs {
             hidden_rules: arke_core::entry::hidden_rules_version(),
             density: settings.density,
             preview_pane: settings.preview_pane,
-            search_in_path: top_bar::tabs_in_title_bar_of(settings),
+            search_in_path: top_bar::tabs_in_title_bar_of(settings)
+                && settings.bar_rows.is_empty()
+                && settings.address_width.is_none(),
             bar: crate::layout::Bar::of(settings),
         }
     }
@@ -1447,7 +1449,9 @@ impl Explorer {
             self.preview_cue.fire();
         }
         self.display.preview_pane = settings.preview_pane;
-        self.display.search_in_path = top_bar::tabs_in_title_bar_of(&settings);
+        self.display.search_in_path = top_bar::tabs_in_title_bar_of(&settings)
+            && settings.bar_rows.is_empty()
+            && settings.address_width.is_none();
         let bar = crate::layout::Bar::of(&settings);
         if self.display.bar != bar {
             self.display.bar = bar;

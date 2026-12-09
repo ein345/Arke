@@ -15,12 +15,9 @@
 //!   editor doesn't arrange (the file list) is faded, and each region has a faint accent wash
 //!   and edge with its name on a label at a corner clear of the other names. As the editor
 //!   opens the regions fade in lit and settle (not with animations off). Tooltips stay hidden.
-//! - The pane bar is the editor's own, over the pane's from after Up: a faded stand-in for the
-//!   path box, then every one of its buttons in the order arranged, the actions, a divider, the
-//!   view tools, whether the bar draws them now or not. One the bar draws only in some state
-//!   has that state's badge; "Preview" in the dock shows the bar as it is with nothing
-//!   selected, with a selection, or in split view. A split tab shows both panes: the editor's
-//!   bar is drawn over the other one's too, following.
+//! - The toolbar and pane bar share an ordered set of controls. The editor shows their fields
+//!   and buttons, including commands that appear only with a selection or in split view. Drag
+//!   a field or button between the bars, or drag the address field's right edge to resize it.
 //! - The navigation group's four buttons each move on their own: among the buttons beside them,
 //!   and between the sidebar's top row and the start of the panes' bars, where a dashed "Drop
 //!   here" shows while one is dragged and the place holds none.
@@ -59,7 +56,7 @@ use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::key_reorder::KeyMove;
 use crate::layout::marks::{self, Mark, Marks};
-use crate::layout::{self, Item, Region, Snapshot};
+use crate::layout::{self, BarPlace, BarRows, Item, Region, Snapshot};
 use crate::reorder::Reorder;
 use crate::settings::{NavPlace, Settings, SettingsStore, TabLayout, TabStripPlace};
 use crate::theme::{self, UiFont as _};
@@ -67,6 +64,11 @@ use crate::theme::{self, UiFont as _};
 /// The icon an item's button or section has in the window.
 pub(in crate::workspace) const fn item_icon(item: Item) -> Icon {
     match item {
+        Item::Search => Icon::Search,
+        Item::Address => Icon::Folder,
+        Item::Operations => Icon::History,
+        Item::Up => Icon::ArrowUp,
+        Item::CopyPath => Icon::CopyPath,
         Item::Back => Icon::ArrowLeft,
         Item::Forward => Icon::ArrowRight,
         Item::Refresh => Icon::Refresh,
@@ -114,7 +116,7 @@ impl Scene {
         let folder = matches!(item, Item::Paste | Item::NewFolder);
         let selection = matches!(
             item,
-            Item::Open | Item::Cut | Item::Copy | Item::Rename | Item::Delete
+            Item::Open | Item::Cut | Item::Copy | Item::CopyPath | Item::Rename | Item::Delete
         );
         let split = matches!(item, Item::Peer | Item::Sync | Item::Compare);
         match self {
@@ -164,6 +166,7 @@ enum Stop {
 /// Where a dragged item is let go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
+    Bar(BarPlace),
     /// On an item drawn in its region.
     Item(Item),
     /// On a region, beside its items.
@@ -174,7 +177,10 @@ enum Target {
     Tray,
 }
 
-/// An item being dragged.
+/// Left edge of the address field at the start of a resize.
+#[derive(Clone, Copy, Debug)]
+struct AddressResize(Pixels);
+
 #[derive(Clone, Copy, Debug)]
 struct DraggedPiece {
     item: Item,
@@ -264,16 +270,12 @@ impl Drop for Editor {
 struct Arrangement {
     /// The navigation group's buttons in the sidebar's top row, in their order, hidden ones too.
     nav_top: Vec<Item>,
-    /// The navigation group's buttons at the start of the panes' bars.
-    nav_pane: Vec<Item>,
+    /// Ordered items in both editable bars for this preview state.
+    bars: BarRows,
     /// Where the tab strip is, with the tabs on top.
     strip: Option<TabStripPlace>,
     /// The sidebar's sections, hidden ones too, the Shelf after the favorites.
     sections: Vec<Item>,
-    /// The pane bar's actions and view tools in their order, hidden ones too, as `scene` shows
-    /// them.
-    actions: Vec<Item>,
-    tools: Vec<Item>,
     /// What is hidden.
     hidden: Vec<Item>,
 }
@@ -307,19 +309,14 @@ impl Arrangement {
                 sections.push(Item::Shelf);
             }
         }
-        let bar = |region| {
-            layout::order(region, s)
-                .into_iter()
-                .filter(|i| scene.shows(*i))
-                .collect()
-        };
+        let mut bars = BarRows::of(s);
+        bars.toolbar.retain(|item| scene.shows(*item));
+        bars.pane.retain(|item| scene.shows(*item));
         Self {
             nav_top: layout::nav_order(NavPlace::SidebarTop, s),
-            nav_pane: layout::nav_order(NavPlace::PaneBar, s),
+            bars,
             strip: horizontal.then_some(s.tab_strip_place),
             sections,
-            actions: bar(Region::PaneActions),
-            tools: bar(Region::PaneTools),
             hidden: Item::ALL
                 .into_iter()
                 .filter(|i| layout::is_hidden(*i, s))
@@ -337,11 +334,11 @@ impl Arrangement {
     fn stops(&self) -> Vec<Stop> {
         let mut stops: Vec<Stop> = self.nav_top.iter().map(|i| Stop::Piece(*i)).collect();
         stops.extend(self.sections.iter().map(|i| Stop::Piece(*i)));
-        stops.extend(self.nav_pane.iter().map(|i| Stop::Piece(*i)));
         stops.extend(
-            self.actions
+            self.bars
+                .toolbar
                 .iter()
-                .chain(&self.tools)
+                .chain(&self.bars.pane)
                 .map(|i| Stop::Piece(*i)),
         );
         stops.extend(Scene::ALL.map(Stop::Scene));
@@ -428,6 +425,23 @@ fn place_strip(s: &mut Settings, place: TabStripPlace) -> Option<String> {
 /// button of the navigation group past an end goes on to the other place (the sidebar's top row
 /// is before the panes' bars). What screen readers are told.
 fn shift(s: &mut Settings, item: Item, to: KeyMove, scene: Scene) -> Option<String> {
+    let bars = BarRows::of(s);
+    if let Some(place) = bars.place(item)
+        && (!s.bar_rows.is_empty() || item.region() == Region::Fields)
+    {
+        let row = bars.row(place);
+        let shown: Vec<_> = row.iter().copied().filter(|i| scene.shows(*i)).collect();
+        let at = shown.iter().position(|i| *i == item)?;
+        let ix = crate::key_reorder::target(at, shown.len(), to)?;
+        let target = row.iter().position(|i| *i == shown[ix])?;
+        return BarRows::insert(
+            s,
+            item,
+            place,
+            row.get(target + usize::from(ix > at)).copied(),
+        )
+        .map(|(ix, n)| layout::moved_text(item, ix, n));
+    }
     let shown = drawn_among(item, s, scene);
     if let Some((place, count)) = layout::move_among(s, item, &shown, to) {
         return Some(layout::moved_text(item, place, count));
@@ -463,30 +477,20 @@ const fn target_region(target: Target) -> Option<Region> {
     match target {
         Target::Item(item) => Some(item.region()),
         Target::Region(region) => Some(region),
-        Target::Nav(_) | Target::Tray => None,
+        Target::Bar(_) | Target::Nav(_) | Target::Tray => None,
     }
 }
 
-/// Whether `target` is on the pane bar (one of its buttons, or a segment): a button of the
-/// navigation group let go there goes to the pane bar.
-fn on_pane_bar(target: Target) -> bool {
-    matches!(
-        target_region(target),
-        Some(Region::PaneActions | Region::PaneTools)
-    )
-}
-
-/// Whether `target` takes `item`: what a drag over it lights up for.
+/// Whether a region or item can accept this drag.
 fn takes(target: Target, item: Item) -> bool {
-    let nav = item.region() == Region::Nav;
-    if nav && on_pane_bar(target) {
-        return true;
-    }
     match target {
         Target::Tray => hideable(item),
-        Target::Nav(_) => nav,
+        Target::Bar(_) => item.region() != Region::Sidebar,
+        Target::Nav(_) => item.region() == Region::Nav,
         Target::Region(region) => item.region() == region,
-        Target::Item(other) => item.region() == other.region(),
+        Target::Item(other) => {
+            (item.region() == Region::Sidebar) == (other.region() == Region::Sidebar)
+        }
     }
 }
 
@@ -496,8 +500,29 @@ fn takes(target: Target, item: Item) -> bool {
 /// changed.
 fn land(s: &mut Settings, target: Target, item: Item, scene: Scene) -> Option<String> {
     let nav = item.region() == Region::Nav;
-    if nav && on_pane_bar(target) {
-        return place_nav(s, item, NavPlace::PaneBar, None);
+    if let Target::Bar(place) = target {
+        return BarRows::insert(s, item, place, None)
+            .map(|(ix, len)| layout::moved_text(item, ix, len));
+    }
+    if let Target::Item(other) = target {
+        let bars = BarRows::of(s);
+        if let Some(place) = bars.place(other)
+            && item.region() != Region::Sidebar
+        {
+            if bars.place(item) != Some(place)
+                || (s.bar_rows.is_empty() && item.region() != other.region() && item != other)
+            {
+                return BarRows::insert(s, item, place, Some(other))
+                    .map(|(ix, len)| layout::moved_text(item, ix, len));
+            }
+            if !s.bar_rows.is_empty() {
+                let row = bars.row(place);
+                return row
+                    .iter()
+                    .position(|i| *i == item)
+                    .map(|ix| layout::moved_text(item, ix, row.len()));
+            }
+        }
     }
     match target {
         Target::Tray => {
@@ -528,6 +553,14 @@ fn land(s: &mut Settings, target: Target, item: Item, scene: Scene) -> Option<St
     }
 }
 
+fn resize_address(e: &DragMoveEvent<AddressResize>, _: &mut Window, cx: &mut App) {
+    let width = e.event.position.x - e.drag(cx).0;
+    let logical = (f32::from(width) / f32::from(theme::scaled_px(1.)))
+        .round()
+        .clamp(70., 8192.) as u16;
+    change(cx, |s| s.address_width = Some(logical));
+}
+
 /// The sidebar's rows sliding with their sections (`Sidebar::sections_flip`).
 type SectionsFlip = crate::motion::Flip<(Item, usize)>;
 
@@ -542,7 +575,8 @@ fn over_slot(
 ) {
     let item = e.drag(cx).item;
     if item == target
-        || item.region() != target.region()
+        || (item.region() != target.region()
+            && (item.region() == Region::Sidebar || target.region() == Region::Sidebar))
         || !item.orderable()
         || !target.orderable()
         || !bounds.contains(&e.event.position)
@@ -560,7 +594,23 @@ fn over_slot(
     let Some(store) = SettingsStore::try_global(cx) else {
         return;
     };
-    let shown = drawn_among(item, &store.read(cx).settings, scene);
+    let settings = &store.read(cx).settings;
+    let bars = BarRows::of(settings);
+    let shared_row = bars.place(item).filter(|place| {
+        bars.place(target) == Some(*place)
+            && (!settings.bar_rows.is_empty()
+                || item.region() != target.region()
+                || item.region() == Region::Fields)
+    });
+    let shown = match shared_row {
+        Some(place) => bars
+            .row(place)
+            .iter()
+            .copied()
+            .filter(|i| scene.shows(*i))
+            .collect(),
+        None => drawn_among(item, settings, scene),
+    };
     let (Some(from), Some(to)) = (
         shown.iter().position(|i| *i == item),
         shown.iter().position(|i| *i == target),
@@ -586,7 +636,20 @@ fn over_slot(
     store.update(cx, |store, cx| {
         store.update(
             |s| {
-                layout::move_to(s, item, &shown, to);
+                if let Some(place) = shared_row {
+                    let before = if from < to {
+                        let all = bars.row(place);
+                        all.iter()
+                            .position(|i| *i == target)
+                            .and_then(|ix| all.get(ix + 1))
+                            .copied()
+                    } else {
+                        Some(target)
+                    };
+                    BarRows::insert(s, item, place, before);
+                } else {
+                    layout::move_to(s, item, &shown, to);
+                }
             },
             cx,
         );
@@ -632,7 +695,9 @@ fn over<E: Styled>(el: E, bounds: Bounds<Pixels>) -> E {
 /// locale key saying which.
 const fn context(item: Item) -> Option<&'static str> {
     Some(match item {
-        Item::Open | Item::Cut | Item::Copy | Item::Rename | Item::Delete => "layout.tag_selection",
+        Item::Open | Item::Cut | Item::Copy | Item::CopyPath | Item::Rename | Item::Delete => {
+            "layout.tag_selection"
+        }
         Item::Peer | Item::Sync | Item::Compare => "layout.tag_split",
         Item::Paste => "layout.tag_paste",
         _ => return None,
@@ -1328,7 +1393,24 @@ impl Paint {
         } else {
             None
         };
-        let base = bar_button(item, hidden, tag.is_some() && !hidden);
+        let base = if matches!(item, Item::Address | Item::Search) {
+            div()
+                .relative()
+                .size_full()
+                .flex()
+                .items_center()
+                .gap(theme::s_8())
+                .px(theme::s_8())
+                .rounded(theme::r_8())
+                .border_1()
+                .border_color(theme::line_strong())
+                .text_size(theme::fs_12())
+                .text_color(theme::text_muted())
+                .child(svg().path(item_icon(item).path()).size(theme::icon()))
+                .child(item.name())
+        } else {
+            bar_button(item, hidden, tag.is_some() && !hidden)
+        };
         let el = self
             .handle(
                 base,
@@ -1352,7 +1434,44 @@ impl Paint {
         // Where its label shows while the pointer is on it.
         let el = marks::mark(el, Mark::Tile(item));
         let el = self.drops(el, item, Target::Item(item), cx);
-        self.reorder.item(item, el)
+        if matches!(item, Item::Address | Item::Search) {
+            let mut field = div()
+                .relative()
+                .h(theme::h_ctl())
+                .min_w(theme::scaled_px(70.))
+                .flex_1()
+                .child(el);
+            if item == Item::Address {
+                if let Some(w) =
+                    SettingsStore::try_global(cx).and_then(|s| s.read(cx).settings.address_width)
+                {
+                    field = field.flex_initial().w(theme::scaled_px(f32::from(w)));
+                }
+                if let Some(bounds) = self.drawn.get(&Mark::Tile(item)) {
+                    field = field.child(
+                        div()
+                            .id("layout-address-resize")
+                            .debug_selector(|| "layout-address-resize".to_owned())
+                            .absolute()
+                            .right_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(theme::s_8())
+                            .cursor_col_resize()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(div().w(px(2.)).h(theme::s_16()).bg(theme::line_strong()))
+                            .on_drag(AddressResize(bounds.left()), |_, _, _, cx| {
+                                cx.new(|_| gpui::Empty)
+                            }),
+                    );
+                }
+            }
+            field.into_any_element()
+        } else {
+            self.reorder.item(item, el)
+        }
     }
 
     /// While a button of the navigation group is dragged, the places it can go that hold none
@@ -1523,107 +1642,63 @@ impl Paint {
         }
     }
 
-    /// The editor's own pane bar over the active pane's, laid out as the pane's: the navigation
-    /// group's buttons put there (with "Drop here" while one is dragged and none are), Up and
-    /// the path box as faded stand-ins, then every one of its buttons in the order arranged (as
-    /// `scene` shows the bar), the actions, a divider, the view tools, hidden ones faded. It
-    /// wraps under the bar when the pane is too narrow. Each segment takes a button let go on
-    /// it.
-    fn pane_bar(&self, arrangement: &Arrangement, cx: &Context<Workspace>) -> Option<AnyElement> {
-        let area = Self::bar_area(*self.drawn.get(&Mark::PaneBar)?);
-        let label: SharedString = t!("layout.place_pane_bar").into();
-        let at = self.tag_at(&label, area);
-        let tiles = |id: &'static str, name: SharedString, target: Target, items: &[Item]| {
-            target_box(id, name, target, cx)
-                .flex()
-                .flex_none()
-                .flex_wrap()
-                .items_center()
-                .gap(theme::s_2())
-                .p(theme::s_2())
-                .children(
-                    items
-                        .iter()
-                        .map(|item| self.bar_tile(*item, arrangement.is_hidden(*item), cx)),
-                )
+    fn editor_bar(
+        &self,
+        arrangement: &Arrangement,
+        mark: Mark,
+        cx: &Context<Workspace>,
+    ) -> Option<AnyElement> {
+        let upper = mark == Mark::Toolbar;
+        let passive = mark == Mark::OtherPaneBar;
+        let (place, id, tag, name) = match mark {
+            Mark::Toolbar => (
+                BarPlace::Toolbar,
+                "layout-toolbar",
+                "layout-region-toolbar",
+                t!("layout.toolbar"),
+            ),
+            Mark::OtherPaneBar => (
+                BarPlace::Pane,
+                "layout-pane-bar-other",
+                "layout-other-tag",
+                t!("layout.place_pane_bar"),
+            ),
+            _ => (
+                BarPlace::Pane,
+                "layout-pane-bar",
+                "layout-region-pane-bar",
+                t!("layout.place_pane_bar"),
+            ),
         };
-        let dragging_nav = self
-            .dragging
-            .is_some_and(|item| item.region() == Region::Nav);
-        let nav = (!arrangement.nav_pane.is_empty() || dragging_nav).then(|| {
-            tiles(
-                "layout-region-nav-pane",
-                t!("layout.nav_group").into(),
-                Target::Nav(NavPlace::PaneBar),
-                &arrangement.nav_pane,
-            )
-            .when(arrangement.nav_pane.is_empty(), |d| d.child(drop_slot()))
-        });
-        let el = bar_frame("layout-pane-bar", area)
-            // Its height, which the pane's bar under it makes room for (`marks::bar_room`).
-            .child(
+        let area = Self::bar_area(*self.drawn.get(&mark)?);
+        let name: SharedString = name.into();
+        let mut frame = bar_frame(id, area);
+        if !passive {
+            frame = frame.on_drop(cx.listener(move |this, dragged: &DraggedPiece, w, cx| {
+                this.drop_layout_piece(Target::Bar(place), dragged.item, w, cx)
+            }));
+        }
+        if !upper && !passive {
+            frame = frame.child(
                 gpui::canvas(
-                    |bounds, window, _| marks::note_bar_room(bounds.size.height, window),
+                    |b, w, _| marks::note_bar_room(b.size.height, w),
                     |_, (), _, _| {},
                 )
                 .absolute()
-                .top_0()
-                .left_0()
                 .size_full(),
-            )
-            .children(nav)
-            .child(bar_lead())
-            .child(tiles(
-                "layout-region-actions",
-                t!("layout.region_actions").into(),
-                Target::Region(Region::PaneActions),
-                &arrangement.actions,
-            ))
-            .child(bar_divider())
-            .child(tiles(
-                "layout-region-tools",
-                t!("layout.region_tools").into(),
-                Target::Region(Region::PaneTools),
-                &arrangement.tools,
-            ))
-            .child(region_tag("layout-region-pane-bar", label, at));
-        Some(appear(el, "layout-region-pane-bar", false))
-    }
-
-    /// The other pane of a split tab: the same bar drawn over its own, following what is done
-    /// on the active pane's (it takes no pointer of its own).
-    fn other_pane_bar(&self, arrangement: &Arrangement) -> Option<AnyElement> {
-        let area = Self::bar_area(*self.drawn.get(&Mark::OtherPaneBar)?);
-        let tiles = |items: &[Item]| {
-            div()
-                .flex()
-                .flex_none()
-                .flex_wrap()
-                .items_center()
-                .gap(theme::s_2())
-                .p(theme::s_2())
-                .children(items.iter().map(|item| {
-                    let hidden = arrangement.is_hidden(*item);
-                    let tag = (!hidden && self.scene == Scene::All)
-                        .then(|| context(*item))
-                        .flatten();
-                    bar_button(*item, hidden, tag.is_some())
-                        .relative()
-                        .when(hidden, |d| d.child(badge("hidden")))
-                        .when_some(tag, |d, tag| d.child(badge(tag)))
-                }))
-        };
-        Some(
-            bar_frame("layout-pane-bar-other", area)
-                .when(!arrangement.nav_pane.is_empty(), |d| {
-                    d.child(tiles(&arrangement.nav_pane))
-                })
-                .child(bar_lead())
-                .child(tiles(&arrangement.actions))
-                .child(bar_divider())
-                .child(tiles(&arrangement.tools))
-                .into_any_element(),
-        )
+            );
+        }
+        for &item in arrangement.bars.row(place) {
+            if passive {
+                frame = frame.child(bar_button(item, arrangement.is_hidden(item), false));
+            } else {
+                frame = frame.child(self.bar_tile(item, arrangement.is_hidden(item), cx));
+            }
+        }
+        if !passive {
+            frame = frame.child(region_tag(tag, name.clone(), self.tag_at(&name, area)));
+        }
+        Some(frame.into_any_element())
     }
 }
 
@@ -1657,49 +1732,6 @@ fn drop_slot() -> Div {
                 .justify_center()
                 .drag_over::<DraggedPiece>(|style, _, _, _| style.opacity(0.))
                 .child(t!("layout.drop_here")),
-        )
-}
-
-/// Up and the path box as the editor's bar shows them: faded stand-ins in their places, which
-/// don't move.
-fn bar_lead() -> Div {
-    div()
-        .flex()
-        .flex_1()
-        .min_w(theme::scaled_px(80.))
-        .items_center()
-        .gap(theme::s_4())
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(theme::h_ctl())
-                .child(
-                    svg()
-                        .path(Icon::ArrowUp.path())
-                        .size(theme::icon())
-                        .text_color(theme::text_disabled()),
-                ),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(theme::scaled_px(40.))
-                .h(theme::h_ctl())
-                .px(theme::s_8())
-                .flex()
-                .items_center()
-                .rounded(theme::r_8())
-                .border_1()
-                .border_dashed()
-                .border_color(theme::line_strong())
-                .text_size(theme::fs_12())
-                .text_color(theme::text_subtle())
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(t!("layout.path_box")),
         )
 }
 
@@ -1755,15 +1787,6 @@ fn bar_frame(id: &'static str, area: Bounds<Pixels>) -> Stateful<Div> {
         .border_1()
         .border_color(theme::signal_line())
         .shadow(theme::elev_1())
-}
-
-/// The line between the editor's bar's actions and its view tools.
-fn bar_divider() -> Div {
-    div()
-        .flex_none()
-        .w(theme::scaled_px(1.))
-        .h(theme::s_16() + theme::s_4())
-        .bg(theme::line_strong())
 }
 
 impl Workspace {
@@ -2028,7 +2051,30 @@ impl Workspace {
             editor.cursor = Some(Stop::Piece(item));
         }
         let scene = self.layout_scene();
-        let said = change(cx, |s| land(s, target, item, scene)).flatten();
+        let after = if let Target::Item(other) = target {
+            self.edit
+                .as_ref()
+                .and_then(|e| e.marks.seen().get(&Mark::Tile(other)).copied())
+                .filter(|b| window.mouse_position().x > b.center().x + px(1.))
+                .map(|_| other)
+        } else {
+            None
+        };
+        let said = change(cx, |s| {
+            if let Some(other) = after {
+                let rows = BarRows::of(s);
+                if let Some(place) = rows.place(other)
+                    && rows.place(item) != Some(place)
+                {
+                    let row = rows.row(place);
+                    let at = row.iter().position(|i| *i == other)?;
+                    return BarRows::insert(s, item, place, row.get(at + 1).copied())
+                        .map(|(ix, n)| layout::moved_text(item, ix, n));
+                }
+            }
+            land(s, target, item, scene)
+        })
+        .flatten();
         // Let go on the bin, what can't be hidden says why.
         let said = said.or_else(|| {
             (target == Target::Tray && !takes(target, item)).then(|| cant_hide_text(item))
@@ -2112,8 +2158,9 @@ impl Workspace {
         let scrim = paint.scrim();
         // The regions' names first: the places' go where those leave room.
         let outlines = paint.outlines(&arrangement, cx);
-        let bar = paint.pane_bar(&arrangement, cx);
-        let other = paint.other_pane_bar(&arrangement);
+        let bar = paint.editor_bar(&arrangement, Mark::PaneBar, cx);
+        let upper = paint.editor_bar(&arrangement, Mark::Toolbar, cx);
+        let other = paint.editor_bar(&arrangement, Mark::OtherPaneBar, cx);
         let places = paint.places(&arrangement, cx);
         let real = paint.pieces(&arrangement, cx);
         let label = paint.hover_label(editor.hovered, &arrangement);
@@ -2134,6 +2181,8 @@ impl Workspace {
                 .children(real)
                 .children(other)
                 .children(bar)
+                .children(upper)
+                .on_drag_move(resize_address)
                 // While a button of the navigation group is dragged, over everything.
                 .children(places)
                 .children(label)
@@ -2407,7 +2456,7 @@ mod tests {
         let all = Scene::All;
         assert_eq!(
             shift(&mut s, Item::Cut, KeyMove::Earlier, all),
-            Some(layout::moved_text(Item::Cut, 3, 8))
+            Some(layout::moved_text(Item::Cut, 3, 9))
         );
         assert_eq!(shift(&mut s, Item::Paste, KeyMove::Earlier, all), None);
         // Forward before Back in the sidebar's top row.
@@ -2428,22 +2477,46 @@ mod tests {
     fn a_scene_shows_the_bar_of_its_state() {
         let s = Settings::default();
         let plain = Arrangement::of(&s, Scene::Plain);
-        assert_eq!(plain.actions, [Item::Paste, Item::NewFolder]);
+        assert_eq!(
+            plain
+                .bars
+                .pane
+                .iter()
+                .filter(|i| i.region() == Region::PaneActions)
+                .copied()
+                .collect::<Vec<_>>(),
+            [Item::Paste, Item::NewFolder]
+        );
         let selected = Arrangement::of(&s, Scene::Selected);
         assert_eq!(
-            selected.actions,
+            selected
+                .bars
+                .pane
+                .iter()
+                .filter(|i| i.region() == Region::PaneActions)
+                .copied()
+                .collect::<Vec<_>>(),
             [
                 Item::Open,
                 Item::Cut,
                 Item::Copy,
+                Item::CopyPath,
                 Item::Rename,
                 Item::Delete
             ]
         );
-        assert!(!selected.tools.contains(&Item::Sync));
+        assert!(!selected.bars.pane.contains(&Item::Sync));
         let split = Arrangement::of(&s, Scene::Split);
-        assert!(split.actions.contains(&Item::Peer) && split.tools.contains(&Item::Compare));
-        assert_eq!(Arrangement::of(&s, Scene::All).actions.len(), 8);
+        assert!(split.bars.pane.contains(&Item::Peer) && split.bars.pane.contains(&Item::Compare));
+        assert_eq!(
+            Arrangement::of(&s, Scene::All)
+                .bars
+                .pane
+                .iter()
+                .filter(|i| i.region() == Region::PaneActions)
+                .count(),
+            9
+        );
     }
 
     /// Tab walks the sidebar's column first (its top row, its sections), the pane bar, the

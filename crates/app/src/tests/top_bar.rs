@@ -90,11 +90,12 @@ fn go(cx: &mut VisualTestContext, view: &Entity<Explorer>, path: &str) {
 /// What the pane row draws besides the path, by debug selector, and the path bar's width: at a
 /// given width the same in every folder (#528).
 fn row_drawn(cx: &mut VisualTestContext) -> (Vec<&'static str>, Pixels) {
-    const PIECES: [&str; 10] = [
+    const PIECES: [&str; 11] = [
         "sel-open",
         "sel-rename",
         "sel-cut",
         "sel-copy",
+        "sel-copy-path",
         "sel-delete",
         "sel-more",
         "sort-options",
@@ -701,9 +702,10 @@ fn select_one(cx: &mut VisualTestContext, view: &Entity<Explorer>) {
 }
 
 /// One item's buttons, in the order they move into "⋯".
-const ONE_ITEM_BUTTONS: [&str; 5] = [
+const ONE_ITEM_BUTTONS: [&str; 6] = [
     "sel-open",
     "sel-rename",
+    "sel-copy-path",
     "sel-cut",
     "sel-copy",
     "sel-delete",
@@ -1114,7 +1116,7 @@ fn resize_like_the_platform(cx: &mut VisualTestContext, width: f32) {
 
 /// What the pane row drew last: which of one item's buttons, "⋯", and whether the path bar
 /// collapsed levels into "…".
-fn row_state(cx: &mut VisualTestContext) -> ([bool; 5], bool, bool) {
+fn row_state(cx: &mut VisualTestContext) -> ([bool; ONE_ITEM_BUTTONS.len()], bool, bool) {
     let drawn = ONE_ITEM_BUTTONS.map(|id| cx.debug_bounds(id).is_some());
     let more = cx.debug_bounds("sel-more").is_some();
     let elided = cx.debug_bounds("crumb-more").is_some();

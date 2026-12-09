@@ -116,7 +116,7 @@ fn pick(cx: &mut VisualTestContext, label: &str) {
 
 /// The actions' keys as stored.
 fn actions_stored(cx: &mut VisualTestContext) -> Vec<String> {
-    current(cx).pane_bar_order.into_iter().take(8).collect()
+    current(cx).pane_bar_order.into_iter().take(9).collect()
 }
 
 /// Shift+Alt with Left moves the button the keyboard is on one place among the ones drawn, Home
@@ -138,6 +138,7 @@ fn shift_alt_moves_a_pane_bar_button_and_says_where(cx: &mut TestAppContext) {
             "open",
             "cut",
             "copy",
+            "copy_path",
             "delete",
             "rename"
         ]
@@ -147,7 +148,7 @@ fn shift_alt_moves_a_pane_bar_button_and_says_where(cx: &mut TestAppContext) {
         "drawn where it went"
     );
     assert!(keyboard_on(cx, "sel-delete"), "the keyboard stays on it");
-    assert!(told(cx, &crate::layout::moved_text(Item::Delete, 3, 5)));
+    assert!(told(cx, &crate::layout::moved_text(Item::Delete, 4, 6)));
 
     cx.simulate_keystrokes("alt-shift-home");
     settle(cx);
@@ -161,11 +162,12 @@ fn shift_alt_moves_a_pane_bar_button_and_says_where(cx: &mut TestAppContext) {
             "open",
             "cut",
             "copy",
+            "copy_path",
             "rename"
         ]
     );
     assert!(bounds(cx, "sel-delete").left() < bounds(cx, "sel-open").left());
-    assert!(told(cx, &crate::layout::moved_text(Item::Delete, 0, 5)));
+    assert!(told(cx, &crate::layout::moved_text(Item::Delete, 0, 6)));
     // Already first: nothing moves.
     cx.simulate_keystrokes("alt-shift-left");
     settle(cx);
@@ -365,7 +367,13 @@ fn the_navigation_group_goes_to_the_pane_bar_and_back(cx: &mut TestAppContext) {
 }
 
 /// The selection's buttons in the order they fold into "⋯" with Cut hidden, the least used first.
-const FOLD_ORDER: [&str; 4] = ["sel-open", "sel-rename", "sel-copy", "sel-delete"];
+const FOLD_ORDER: [&str; 5] = [
+    "sel-open",
+    "sel-rename",
+    "sel-copy-path",
+    "sel-copy",
+    "sel-delete",
+];
 
 /// With Delete first, Cut hidden and Split before Sort, the pane bar still folds by the width
 /// alone and in its own order (the least used first, Delete last), whatever the order drawn:
