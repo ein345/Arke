@@ -719,6 +719,28 @@ settings.context_menu:
   ru: "Контекстное меню"
   fr: "Menu contextuel"
   ko: "바로 가기 메뉴"
+settings.context_menu_density:
+  en: Menu density
+  zh-TW: 選單緊湊度
+  zh-CN: 菜单紧凑度
+  de: Menüdichte
+  es: Densidad del menú
+  pt-BR: Densidade do menu
+  ja: メニューの間隔
+  ru: "Плотность меню"
+  fr: "Densité du menu"
+  ko: "메뉴 간격"
+settings.context_menu_density_desc:
+  en: "Adjust the row height and spacing in context menus for files, folders and tabs"
+  zh-TW: "調整檔案、資料夾及分頁等右鍵選單的列高與間距"
+  zh-CN: "调整文件、文件夹和标签页等右键菜单的行高与间距"
+  de: "Zeilenhöhe und Abstände in Kontextmenüs für Dateien, Ordner und Tabs anpassen"
+  es: "Ajusta la altura de las filas y el espaciado en los menús contextuales de archivos, carpetas y pestañas"
+  pt-BR: "Ajuste a altura das linhas e o espaçamento nos menus de contexto de arquivos, pastas e abas"
+  ja: "ファイル、フォルダー、タブなどのコンテキスト メニューの項目の高さと間隔を調整します"
+  ru: "Настройте высоту строк и интервалы в контекстных меню файлов, папок и вкладок"
+  fr: "Ajustez la hauteur des lignes et l’espacement dans les menus contextuels des fichiers, dossiers et onglets"
+  ko: "파일, 폴더, 탭 등의 바로 가기 메뉴에서 항목 높이와 간격을 조절합니다"
 menupref.pinned_title:
   en: Pinned Windows commands
   zh-TW: 釘到主選單的 Windows 命令

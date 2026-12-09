@@ -273,7 +273,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                 "settings.search_history",
             ],
         ),
-        (7, &["openwith.title"]),
+        (7, &["settings.context_menu_density", "openwith.title"]),
         (8, &["settings.shortcuts"]),
         (
             9,

@@ -12,7 +12,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::access::{Cues, button_key, button_text_access, click_command, drawn_text};
-use super::{ContextMenu, LEVEL_STRIDE, LevelPopup, MenuCommand, MenuEntry, MenuItem};
+use super::{ContextMenu, LEVEL_STRIDE, LevelPopup, MenuCommand, MenuEntry, MenuItem, MenuSpacing};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::Explorer;
@@ -307,13 +307,28 @@ impl Explorer {
         let current = level == menu.open.len();
         let open_here = menu.open.get(level).copied();
         let marks = entries.iter().any(MenuEntry::has_mark);
+        let spacing = MenuSpacing::for_density(
+            SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .context_menu_density,
+        );
         let mut rows: Vec<AnyElement> = entries
             .iter()
             .enumerate()
             .map(|(ix, entry)| {
                 let highlighted =
                     (current && menu.highlighted == Some(ix)) || open_here == Some(ix);
-                Self::render_menu_row(menu, level, ix, entry, highlighted, marks, pinned, cx)
+                Self::render_menu_row(
+                    menu,
+                    (level, ix),
+                    entry,
+                    highlighted,
+                    marks,
+                    pinned,
+                    spacing,
+                    cx,
+                )
             })
             .collect();
         let mut footer = rows.split_off(footer_start(entries));
@@ -592,12 +607,12 @@ impl Explorer {
     )]
     fn render_menu_row(
         menu: &ContextMenu,
-        level: usize,
-        ix: usize,
+        (level, ix): (usize, usize),
         entry: &MenuEntry,
         highlighted: bool,
         marks: bool,
         pinned: &[String],
+        spacing: MenuSpacing,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let MenuEntry::Actions(items) = entry {
@@ -626,7 +641,7 @@ impl Explorer {
         else {
             return div()
                 .h(px(1.))
-                .my(theme::s_4())
+                .my(spacing.separator_margin)
                 .mx(theme::s_8())
                 .bg(theme::line())
                 .into_any_element();
@@ -671,7 +686,7 @@ impl Explorer {
             .when_some(shortcut, gpui::StatefulInteractiveElement::aria_keyshortcuts)
             .group(group)
             .relative()
-            .h(theme::h_ctl_sm() + theme::s_4())
+            .h(spacing.row_height)
             .mx(theme::s_4())
             .px(theme::s_8())
             .flex()

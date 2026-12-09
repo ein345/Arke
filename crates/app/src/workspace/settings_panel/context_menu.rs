@@ -6,12 +6,28 @@ use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 
 use rust_i18n::t;
 
-use super::rows::{card, switch};
+use super::appearance::density_options;
+use super::rows::{card, choice, switch};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
 use crate::settings::SettingsStore;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
+
+pub(super) fn density(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Density,
+        t!("settings.context_menu_density"),
+        Some(t!("settings.context_menu_density_desc")),
+        choice(
+            "context-menu-density",
+            &density_options(),
+            p.s.context_menu_density,
+            |st, value| st.context_menu_density = value,
+            p.ui,
+        ),
+    )
+}
 
 /// "Show More options in the menu itself": the switch that puts the Windows and other programs'
 /// items in the main menu.

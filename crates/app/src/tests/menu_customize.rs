@@ -6,7 +6,7 @@ use gpui::{Bounds, Modifiers, MouseButton, Pixels, point, px, size};
 
 use super::*;
 use crate::menu_order::{DEFAULT, moved};
-use crate::settings::{Settings, SettingsStore};
+use crate::settings::{Density, Settings, SettingsStore};
 use crate::shell::ShellMenuEntry;
 
 fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings) + 'static) {
@@ -64,6 +64,64 @@ fn labels_at(view: &Entity<Explorer>, cx: &mut VisualTestContext, level: usize) 
             .as_ref()
             .map_or_else(Vec::new, |m| m.labels_at(level))
     })
+}
+
+/// The dropdown updates the preview and the actual context menu with the same row height.
+#[gpui::test]
+fn menu_density_changes_the_preview_and_popup(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![dir("docs")]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    cx.simulate_resize(size(px(1400.), px(1000.)));
+    let mut heights = Vec::new();
+    for (keys, density) in [
+        (None, Density::Standard),
+        (Some("up enter"), Density::Compact),
+        (Some("down down enter"), Density::Comfortable),
+    ] {
+        cx.dispatch_action(crate::workspace::OpenSettings);
+        cx.run_until_parked();
+        settings_category(cx, &t!("settings.context_menu"));
+        refresh(cx);
+        if let Some(keys) = keys {
+            let button = drawn(cx, "context-menu-density");
+            cx.simulate_click(button.center(), Modifiers::none());
+            cx.run_until_parked();
+            cx.simulate_keystrokes(keys);
+            refresh(cx);
+        }
+        let settings = settings(cx);
+        assert_eq!(settings.context_menu_density, density);
+        assert_eq!(settings.density, Density::Standard);
+        let preview = drawn(cx, "menu-preview open").size.height;
+
+        cx.simulate_keystrokes("escape");
+        right_click(&view, cx, Some(0));
+        let row = view.update(cx, |v, _| {
+            v.context_menu
+                .open
+                .as_ref()
+                .and_then(|menu| menu.row_drawn_for_test(0, 0))
+                .expect("first menu row drawn")
+        });
+        assert_eq!(row.size.height, preview);
+        heights.push(preview);
+        cx.simulate_keystrokes("escape");
+    }
+    assert!(heights[1] < heights[0] && heights[0] < heights[2]);
+}
+
+#[test]
+fn menu_density_persists_and_has_a_default_for_old_settings() {
+    let mut settings: Settings = serde_json::from_str(r#"{"density":"compact"}"#).unwrap();
+    assert_eq!(settings.context_menu_density, Density::Standard);
+    settings.context_menu_density = Density::Comfortable;
+    let json = serde_json::to_string(&settings).unwrap();
+    let restored: Settings = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored.context_menu_density, Density::Comfortable);
+    assert_eq!(restored.density, Density::Compact);
 }
 
 /// A folder's menu has "New file…" and "New folder…" in "New", reached with the keyboard too,

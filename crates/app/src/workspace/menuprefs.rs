@@ -24,6 +24,7 @@ use rust_i18n::t;
 use super::settings_panel::{Browse, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::explorer::MenuSpacing;
 use crate::key_reorder::{KeyMove, MoveEarlier, MoveFirst, MoveLast, MoveLater};
 use crate::keynav::KeyStop as _;
 use crate::menu_order::{self, Slot};
@@ -1081,6 +1082,7 @@ fn preview_menu(s: &Settings) -> AnyElement {
     while kept.last().is_some_and(Option::is_none) {
         kept.pop();
     }
+    let spacing = MenuSpacing::for_density(s.context_menu_density);
     div()
         .py(theme::s_4())
         .rounded(theme::r_12())
@@ -1089,16 +1091,16 @@ fn preview_menu(s: &Settings) -> AnyElement {
         .border_1()
         .border_color(theme::line())
         // As the menu opens down from the pointer, most of the time: the icon row on top (#671).
-        .child(preview_actions())
-        .children(kept.into_iter().map(preview_item))
+        .child(preview_actions(spacing.separator_margin))
+        .children(kept.into_iter().map(|row| preview_item(row, spacing)))
         .into_any_element()
 }
 
 /// One row of the preview, or a separator.
-fn preview_item(row: Option<PreviewRow>) -> AnyElement {
+fn preview_item(row: Option<PreviewRow>, spacing: MenuSpacing) -> AnyElement {
     let Some(row) = row else {
         return div()
-            .my(theme::s_4())
+            .my(spacing.separator_margin)
             .mx(theme::s_8())
             .h(px(1.))
             .bg(theme::line())
@@ -1118,7 +1120,7 @@ fn preview_item(row: Option<PreviewRow>) -> AnyElement {
         .when_some(key, |d, key| {
             d.debug_selector(move || format!("menu-preview {key}"))
         })
-        .h(crate::theme::scaled_px(30.))
+        .h(spacing.row_height)
         .mx(theme::s_4())
         .px(theme::s_8())
         .flex()
@@ -1146,7 +1148,7 @@ fn preview_item(row: Option<PreviewRow>) -> AnyElement {
 }
 
 /// The icon button row at the top (new folder, cut, copy, rename, delete), always shown.
-fn preview_actions() -> AnyElement {
+fn preview_actions(separator_margin: Pixels) -> AnyElement {
     let icons = [
         Icon::FolderPlus,
         Icon::Cut,
@@ -1156,9 +1158,9 @@ fn preview_actions() -> AnyElement {
     ];
     div()
         .debug_selector(|| "menu-preview actions".to_owned())
-        .mb(theme::s_4())
+        .mb(separator_margin)
         .mx(theme::s_4())
-        .pb(theme::s_4())
+        .pb(separator_margin)
         .border_b_1()
         .border_color(theme::line())
         .flex()

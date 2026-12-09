@@ -139,6 +139,7 @@ mod lenient {
         new_tab,
         last_tab,
         density,
+        context_menu_density,
         search_default,
         theme,
         dark_shade,
@@ -1141,6 +1142,9 @@ pub(crate) struct Settings {
     pub(crate) decimal_sizes: bool,
     /// Notification area icon while running in the background.
     pub(crate) tray_icon: bool,
+    /// Row spacing in Arke's context menus, independent of the file list.
+    #[serde(deserialize_with = "lenient::context_menu_density")]
+    pub(crate) context_menu_density: Density,
     /// Arke context menu entries turned off (keys from `workspace/menuprefs.rs`).
     pub(crate) menu_hidden: Vec<String>,
     /// Arke context menu entries in the order dragged to in Settings › Context menu (keys from
@@ -1349,6 +1353,7 @@ impl Default for Settings {
             column_order: Vec::new(),
             decimal_sizes: false,
             tray_icon: true,
+            context_menu_density: Density::default(),
             menu_hidden: Vec::new(),
             menu_order: Vec::new(),
             menu_pinned: Vec::new(),

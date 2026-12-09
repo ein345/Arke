@@ -15,8 +15,8 @@ use super::{SidebarAction, SidebarRow, row};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::{
-    Cues, MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight, MenuUp,
-    access_key_text, access_text, assign_access, kind_icon,
+    Cues, MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight, MenuSpacing,
+    MenuUp, access_key_text, access_text, assign_access, kind_icon,
 };
 use crate::settings::{FAVORITES_MAX, SettingsStore};
 use crate::shell::{Access, PlaceKind};
@@ -961,6 +961,10 @@ impl Workspace {
     ) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
         let owner = menu.popup.owner();
+        let density = SettingsStore::try_global(cx).map_or_else(Default::default, |s| {
+            s.read(cx).settings.context_menu_density
+        });
+        let spacing = MenuSpacing::for_density(density);
         let mut rows: Vec<AnyElement> = Vec::with_capacity(menu.items.len() * 2);
         for (ix, (label, action)) in menu.items.iter().enumerate() {
             if line_before(&menu.items, ix) {
@@ -970,7 +974,7 @@ impl Workspace {
                         .id(("sidebar-menu-line", ix))
                         .role(gpui::Role::Splitter)
                         .h(px(1.))
-                        .my(theme::s_4())
+                        .my(spacing.separator_margin)
                         .mx(theme::s_8())
                         .bg(theme::line())
                         .into_any_element(),
@@ -1024,7 +1028,7 @@ impl Workspace {
                             access_key_text(access),
                         )
                     })
-                    .h(theme::h_ctl_sm() + theme::s_4())
+                    .h(spacing.row_height)
                     .mx(theme::s_4())
                     .px(theme::s_8())
                     .flex()

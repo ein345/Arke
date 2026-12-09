@@ -39,7 +39,9 @@ use gpui::{
 
 use crate::assets::Icon;
 use crate::media::MenuIcon;
+use crate::settings::Density;
 use crate::shell::{Access, ShellMenuEntry};
+use crate::theme;
 
 mod access;
 mod archive;
@@ -65,6 +67,27 @@ pub(crate) use render::{access_key_text, access_text};
 use windows_menu::entry_pin;
 pub(crate) use windows_menu::pin_is_submenu;
 use windows_menu::pin_key;
+
+/// Vertical spacing shared by the file, sidebar and recycle bin menus and the settings preview.
+#[derive(Clone, Copy)]
+pub(crate) struct MenuSpacing {
+    pub(crate) row_height: Pixels,
+    pub(crate) separator_margin: Pixels,
+}
+
+impl MenuSpacing {
+    pub(crate) fn for_density(density: Density) -> Self {
+        let (row, separator) = match density {
+            Density::Compact => (24., 2.),
+            Density::Standard => (30., 4.),
+            Density::Comfortable => (36., 6.),
+        };
+        Self {
+            row_height: theme::scaled_px(row),
+            separator_margin: theme::scaled_px(separator),
+        }
+    }
+}
 
 actions!(
     explorer,

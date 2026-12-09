@@ -2185,6 +2185,11 @@ impl RecycleBin {
     /// The context menu's rows, drawn in its own window.
     fn menu_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         use crate::components::MenuRow;
+        let density = crate::settings::SettingsStore::try_global(cx)
+            .map_or_else(Default::default, |s| {
+                s.read(cx).settings.context_menu_density
+            });
+        let spacing = crate::explorer::MenuSpacing::for_density(density);
         let one = self.selected.len() == 1;
         let picks = self.menu_rows();
         let lit = |pick: MenuPick| {
@@ -2217,6 +2222,7 @@ impl RecycleBin {
             .text_color(theme::text())
             .child(
                 MenuRow::new("recycle-menu-restore", t!("recycle.restore").into_owned())
+                    .h(spacing.row_height)
                     .icon(Icon::Restore)
                     .when_some(text(MenuPick::Restore), |row, label| {
                         row.label_element(label)
@@ -2227,6 +2233,7 @@ impl RecycleBin {
             .when(one, |d| {
                 d.child(
                     MenuRow::new("recycle-menu-origin", t!("recycle.open_from").into_owned())
+                        .h(spacing.row_height)
                         .icon(Icon::Open)
                         .when_some(text(MenuPick::Origin), |row, label| {
                             row.label_element(label)
@@ -2239,11 +2246,12 @@ impl RecycleBin {
                 div()
                     .h(px(1.))
                     .mx(theme::s_12())
-                    .my(theme::s_4())
+                    .my(spacing.separator_margin)
                     .bg(theme::line()),
             )
             .child(
                 MenuRow::new("recycle-menu-purge", t!("recycle.purge").into_owned())
+                    .h(spacing.row_height)
                     .icon(Icon::Trash)
                     .danger(true)
                     .when_some(text(MenuPick::Purge), MenuRow::label_element)

@@ -1138,6 +1138,17 @@ pub(super) static ROWS: &[Row] = &[
     .holds(on_off!(search_history)),
     // Context menu and keyboard shortcuts: the user's own lists.
     Row::new(
+        (P::ContextMenu, G::Menu, 0),
+        "context-menu-density",
+        "settings.context_menu_density",
+        context_menu::density,
+    )
+    .words(&["compact menu", "row height", "spacing"])
+    .holds(plain!(context_menu_density, |s| label_of(
+        &appearance::density_options(),
+        &s.context_menu_density
+    ))),
+    Row::new(
         (P::ContextMenu, G::Menu, 5),
         "expand-more-options",
         "settings.expand_more_options",
