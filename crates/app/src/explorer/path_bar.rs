@@ -686,7 +686,7 @@ impl Explorer {
             .clone();
         let mut items: Vec<PopupItem> = recent_locations(&recent)
             .into_iter()
-            .map(|path| PopupItem::folder(path.display().to_string(), path))
+            .map(|path| PopupItem::folder(arke_core::path::display_slashes(&path), path))
             .collect();
         if !items.is_empty() {
             items.push(PopupItem {
@@ -759,15 +759,15 @@ impl Explorer {
         self.path_bar.suggest.chosen()
     }
 
-    /// Tab: complete the selected suggestion (or the first) and append `\` for the next level.
+    /// Tab: complete the selected suggestion (or the first) and append `/` for the next level.
     fn complete_suggestion(&mut self, cx: &mut Context<Self>) {
         let ix = self.path_bar.suggest.highlighted.unwrap_or(0);
         let Some((_, path)) = self.path_bar.suggest.items.get(ix).cloned() else {
             return;
         };
-        let mut text = path.display().to_string();
-        if !text.ends_with('\\') {
-            text.push('\\');
+        let mut text = arke_core::path::display_slashes(&path);
+        if !text.ends_with('/') {
+            text.push('/');
         }
         // Already completed: Tab moves on instead of repeating it.
         if self.path_bar.input.read(cx).text() == text {
@@ -1905,7 +1905,11 @@ fn chevron_button(
     // A drive root has no name of its own: "C:".
     let name = of.map(|p| {
         p.file_name().map_or_else(
-            || p.to_string_lossy().trim_end_matches('\\').to_owned(),
+            || {
+                arke_core::path::display_slashes(p)
+                    .trim_end_matches('/')
+                    .to_owned()
+            },
             |n| n.to_string_lossy().into_owned(),
         )
     });

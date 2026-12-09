@@ -357,7 +357,7 @@ fn quick_actions_for_a_file(cx: &mut TestAppContext) {
     wait_shell("copy", || shell.clipboard_text.lock().is_some());
     assert_eq!(
         shell.clipboard_text.lock().as_deref(),
-        Some("\"C:\\p\\a.txt\"")
+        Some("\"C:/p/a.txt\"")
     );
     click(cx, "props-act-with");
     wait_shell("choose app", || !shell.chose_app.lock().is_empty());

@@ -137,7 +137,7 @@ impl Workspace {
             SidebarAction::CopyPath(path) => {
                 let shell = Arc::clone(&self.services.shell);
                 crate::explorer::spawn_thread("copy-path", move || {
-                    let _ = shell.set_clipboard_text(&path.display().to_string());
+                    let _ = shell.set_clipboard_text(&arke_core::path::display_slashes(&path));
                 });
             }
             SidebarAction::Properties(path, folder) => {

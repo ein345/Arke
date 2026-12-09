@@ -405,7 +405,7 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     wait_shell("copy path", || shell.clipboard_text.lock().is_some());
     assert_eq!(
         shell.clipboard_text.lock().as_deref(),
-        Some("\"C:\\c\\a.txt\"\r\n\"C:\\c\\b.txt\"")
+        Some("\"C:/c/a.txt\"\r\n\"C:/c/b.txt\"")
     );
     // "Show more options": the Windows menu is read in the background on open and placed in the
     // submenu (earlier menus were each read once too).
@@ -484,7 +484,7 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     wait_shell("copy path", || shell.clipboard_text.lock().is_some());
     assert_eq!(
         shell.clipboard_text.lock().as_deref(),
-        Some("\"C:\\c\\a.txt\"")
+        Some("\"C:/c/a.txt\"")
     );
     assert!(menu_labels(&view, cx).is_none());
 }

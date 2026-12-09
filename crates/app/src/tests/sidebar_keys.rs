@@ -789,10 +789,7 @@ fn tab_in_the_path_bar_completes_typed_text_then_moves_on(cx: &mut TestAppContex
         view.update(cx, |v, _| v.suggestion_names() == ["reports"])
     });
     key(cx, "tab");
-    assert_eq!(
-        view.update(cx, |v, cx| v.path_text(cx)),
-        r"C:\work\reports\"
-    );
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "C:/work/reports/");
     assert_eq!(stop(&ws, cx), "path", "Tab completed it");
     key(cx, "tab");
     assert!(stop(&ws, cx).starts_with("toolbar:"), "{}", stop(&ws, cx));

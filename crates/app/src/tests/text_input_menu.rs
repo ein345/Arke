@@ -246,7 +246,7 @@ fn address_bar_edit_menu_only_while_editing(cx: &mut TestAppContext) {
     click_item(E::Undo, cx);
     assert_eq!(
         text(&input, cx),
-        r"C:\r",
+        "C:/r",
         "back to the address it started with"
     );
     assert!(super::path_bar::editing_path(cx), "still editing");
@@ -636,7 +636,7 @@ fn a_tab_completed_path_can_be_undone(cx: &mut TestAppContext) {
         v.suggestion_names() == ["Docs", "Downloads"]
     });
     cx.simulate_keystrokes("down tab");
-    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), r"C:\p\Docs\");
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "C:/p/Docs/");
     cx.simulate_keystrokes("ctrl-z");
     assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), r"C:\p\do");
     assert!(super::path_bar::editing_path(cx));

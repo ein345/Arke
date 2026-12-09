@@ -67,19 +67,20 @@ fn path_bar_suggests_folders(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\p"));
     cx.simulate_keystrokes("ctrl-l");
     assert!(super::path_bar::editing_path(cx));
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "C:/p");
     cx.simulate_input(r"C:\p\do");
     wait_until(cx, &view, "suggestions", |v| {
         v.suggestion_names() == ["Docs", "Downloads"]
     });
     cx.simulate_keystrokes("down tab");
-    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), r"C:\p\Docs\");
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "C:/p/Docs/");
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "go", loaded(r"C:\p\Docs"));
     assert!(!super::path_bar::editing_path(cx));
 }
 
 /// Ctrl+Shift+C copies selected paths quoted, one per line, or the current folder if nothing is
-/// selected (network locations start with \). The path bar menu has copy address (unquoted), copy
+/// selected (network locations start with `//`). The path bar menu has copy address (unquoted), copy
 /// as path, edit address and clear history.
 #[gpui::test]
 fn copy_as_path_and_the_path_bar_menu(cx: &mut TestAppContext) {
@@ -93,7 +94,7 @@ fn copy_as_path_and_the_path_bar_menu(cx: &mut TestAppContext) {
     // Nothing selected: the current folder.
     cx.simulate_keystrokes("ctrl-shift-c");
     wait_shell("copy", || copied(&shell).is_some());
-    assert_eq!(copied(&shell).as_deref(), Some(r#""\\nas\share""#));
+    assert_eq!(copied(&shell).as_deref(), Some(r#""//nas/share""#));
 
     // Two selected: one per line.
     *shell.clipboard_text.lock() = None;
@@ -102,9 +103,9 @@ fn copy_as_path_and_the_path_bar_menu(cx: &mut TestAppContext) {
     assert_eq!(
         copied(&shell).as_deref(),
         Some(concat!(
-            r#""\\nas\share\a.txt""#,
+            r#""//nas/share/a.txt""#,
             "\r\n",
-            r#""\\nas\share\b.txt""#
+            r#""//nas/share/b.txt""#
         ))
     );
 
@@ -130,7 +131,7 @@ fn copy_as_path_and_the_path_bar_menu(cx: &mut TestAppContext) {
     wait_shell("copy address", || copied(&shell).is_some());
     assert_eq!(
         copied(&shell).as_deref(),
-        Some(r"\\nas\share"),
+        Some("//nas/share"),
         "address should not be quoted"
     );
 
@@ -160,6 +161,7 @@ fn copy_as_path_and_the_path_bar_menu(cx: &mut TestAppContext) {
     open_menu(cx);
     run_command(&view, cx, MenuCommand::EditAddress);
     assert!(super::path_bar::editing_path(cx));
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "//nas/share");
 }
 
 /// Commands like cmd, powershell or `code .` typed in the path bar run in the current folder (like
@@ -274,9 +276,9 @@ fn the_path_bar_lists_recent_locations(cx: &mut TestAppContext) {
     assert_eq!(
         rows(&view, cx),
         Some(vec![
-            r"C:\c".to_owned(),
-            r"C:\b".to_owned(),
-            r"C:\a".to_owned(),
+            "C:/c".to_owned(),
+            "C:/b".to_owned(),
+            "C:/a".to_owned(),
             t!("menu.clear_history").into_owned(),
         ])
     );

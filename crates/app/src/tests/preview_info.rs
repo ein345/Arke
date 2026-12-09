@@ -97,7 +97,7 @@ fn narrow_preview_pane_shows_every_detail_in_full(cx: &mut TestAppContext) {
     assert_eq!(rows[0].1, arke_core::format::type_label(&entry));
     assert_eq!(rows[1].1, arke_core::format::format_size(1536));
     assert_eq!(rows[2].1, "2026-01-01 00:00");
-    assert_eq!(rows[4].1, r"C:\p");
+    assert_eq!(rows[4].1, "C:/p");
 
     // The name is wider than the pane: it wraps over several lines, and the actions, which no
     // longer fit beside it, sit on the line below.

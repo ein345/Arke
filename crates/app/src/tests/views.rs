@@ -775,7 +775,7 @@ fn tree_copy_relative_path(cx: &mut TestAppContext) {
     wait_shell("relative path", || shell.clipboard_text.lock().is_some());
     assert_eq!(
         shell.clipboard_text.lock().take().as_deref(),
-        Some(r"alpha\inner\deep.md")
+        Some("alpha/inner/deep.md")
     );
 
     // Two items, one at the top: one per line, the top one by its name.

@@ -223,7 +223,7 @@ impl Properties {
         let text = self
             .targets
             .iter()
-            .map(|(p, _)| format!("\"{}\"", p.display()))
+            .map(|(p, _)| format!("\"{}\"", arke_core::path::display_slashes(p)))
             .collect::<Vec<_>>()
             .join("\r\n");
         self.copy_text(text);

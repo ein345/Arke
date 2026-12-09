@@ -1188,11 +1188,11 @@ mod code_tests {
     #[test]
     fn paths_may_wrap_after_each_separator() {
         assert_eq!(
-            wrappable_path(r"C:\Users\me\專案"),
-            "C:\\\u{200b}Users\\\u{200b}me\\\u{200b}專案"
+            wrappable_path("C:/Users/me/專案"),
+            "C:/\u{200b}Users/\u{200b}me/\u{200b}專案"
         );
         assert_eq!(wrappable_path("plain"), "plain");
-        assert_eq!(wrappable_path(r"D:\My Files"), "D:\\\u{200b}My\u{a0}Files");
+        assert_eq!(wrappable_path("D:/My Files"), "D:/\u{200b}My\u{a0}Files");
     }
 
     /// Markdown saved with lone CRs previewed empty (one line with a CR per paragraph), and a

@@ -3,6 +3,13 @@
 use rust_i18n::t;
 use std::path::{Component, Path, PathBuf, Prefix};
 
+/// Path text for the address bar, preview and clipboard. Keep prefixes, case and trailing
+/// separators so that a displayed address can be pasted back into the bar.
+pub fn display_slashes(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/")
+}
+
 /// Turns path bar input into an absolute path. String handling only; never touches the
 /// file system (network paths could block). Environment variables are expanded in the app
 /// layer since that needs the Windows API.
@@ -133,15 +140,13 @@ pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
                         out.push((server.to_string_lossy().into_owned(), PathBuf::from(root)));
                         share.to_string_lossy().into_owned()
                     }
-                    Prefix::VerbatimUNC(server, share) => format!(
-                        "\\\\{}\\{}",
-                        server.to_string_lossy(),
-                        share.to_string_lossy()
-                    ),
+                    Prefix::VerbatimUNC(server, share) => {
+                        format!("//{}/{}", server.to_string_lossy(), share.to_string_lossy())
+                    }
                     Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
                         format!("{}:", letter as char)
                     }
-                    _ => comp.as_os_str().to_string_lossy().into_owned(),
+                    _ => display_slashes(Path::new(comp.as_os_str())),
                 };
                 out.push((label, acc.clone()));
             }
@@ -150,7 +155,7 @@ pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
                 if let Some(last) = out.last_mut() {
                     last.1.clone_from(&acc);
                 } else {
-                    out.push(("\\".into(), acc.clone()));
+                    out.push(("/".into(), acc.clone()));
                 }
             }
             Component::Normal(name) => {
@@ -620,6 +625,23 @@ mod tests {
             Some(down(&["b"]))
         );
         assert_eq!(path_move(p(r"C:\a"), p("sftp://u@h/a")), None);
+    }
+
+    #[test]
+    fn displayed_addresses_round_trip_through_the_path_bar() {
+        let current = Path::new(r"C:\Users");
+        for (native, shown) in [
+            (r"E:\", "E:/"),
+            (r"E:\My Files\目录", "E:/My Files/目录"),
+            (r"\\nas", "//nas"),
+            (r"\\nas\share\My Files", "//nas/share/My Files"),
+            (r"\\?\C:\dir\file.txt", "//?/C:/dir/file.txt"),
+            ("sftp://host/home/user", "sftp://host/home/user"),
+        ] {
+            let path = Path::new(native);
+            assert_eq!(display_slashes(path), shown);
+            assert_eq!(resolve_input(current, shown).as_deref(), Some(path));
+        }
     }
 
     #[test]

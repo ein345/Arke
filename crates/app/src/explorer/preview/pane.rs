@@ -751,7 +751,7 @@ impl PreviewPane {
             preview
                 .path
                 .parent()
-                .map_or_default(|p| p.display().to_string()),
+                .map_or_default(arke_core::path::display_slashes),
         ));
         rows
     }
@@ -1644,11 +1644,9 @@ pub(super) fn detail_label_w<'a>(labels: impl Iterator<Item = &'a str>) -> gpui:
     crate::theme::scaled_px(wanted.clamp(96., 160.))
 }
 
-/// A path that may wrap after each separator: the line breaker doesn't break after a backslash by
-/// itself, so a zero-width space after every one gives it the place to. Spaces inside names become
-/// no-break spaces, so a name like "Project 2026" isn't split at its space.
+/// Let a displayed path wrap after each slash. Keep spaces inside names like "Project 2026".
 pub(super) fn wrappable_path(path: &str) -> String {
-    path.replace(' ', "\u{a0}").replace('\\', "\\\u{200b}")
+    path.replace(' ', "\u{a0}").replace('/', "/\u{200b}")
 }
 
 /// The small icon in front of a detail in the preview pane's Info list, by the detail's (translated)

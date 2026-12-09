@@ -346,11 +346,11 @@ impl Explorer {
         // Same as Explorer's "Copy as path": each path quoted, one per line.
         let text = if targets.is_empty() {
             self.current_path()
-                .map_or_default(|p| format!("\"{}\"", p.display()))
+                .map_or_default(|p| format!("\"{}\"", arke_core::path::display_slashes(p)))
         } else {
             targets
                 .iter()
-                .map(|(p, _)| format!("\"{}\"", p.display()))
+                .map(|(p, _)| format!("\"{}\"", arke_core::path::display_slashes(p)))
                 .collect::<Vec<_>>()
                 .join("\r\n")
         };
@@ -367,19 +367,15 @@ impl Explorer {
     }
 
     /// "Copy relative path" in the Details tree: each item's path below the folder shown
-    /// (`src\ui\view.rs`), one per line and unquoted, like VS Code. Servers get `/`.
+    /// (`src/ui/view.rs`), one per line and unquoted.
     fn copy_relative_paths(&self, targets: &[(PathBuf, bool)]) {
         let Some(here) = self.current_path() else {
             return;
         };
-        let remote = arke_core::remote::is_remote(here);
         let lines: Vec<String> = targets
             .iter()
             .filter_map(|(path, _)| path.strip_prefix(here).ok())
-            .map(|rel| {
-                let rel = rel.display().to_string();
-                if remote { rel.replace('\\', "/") } else { rel }
-            })
+            .map(arke_core::path::display_slashes)
             .collect();
         if lines.is_empty() {
             return;
@@ -397,16 +393,16 @@ impl Explorer {
         });
     }
 
-    /// Path bar "Copy address": plain path without quotes; network locations as `\\server\share\…`.
+    /// Path bar "Copy address": plain path without quotes; network locations as `//server/share/…`.
     fn copy_address(&self, targets: &[(PathBuf, bool)]) {
         let Some(path) = targets
             .first()
-            .map(|(p, _)| p.clone())
-            .or_else(|| self.current_path().map(std::path::Path::to_path_buf))
+            .map(|(p, _)| p.as_path())
+            .or_else(|| self.current_path())
         else {
             return;
         };
-        let text = path.display().to_string();
+        let text = arke_core::path::display_slashes(path);
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         spawn_thread("copy-address", move || {
