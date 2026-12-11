@@ -214,6 +214,28 @@ on_off_row!(
 
 // File operations › Copy and move.
 
+pub(super) fn conflict_modes() -> [(bool, Cow<'static, str>); 2] {
+    [
+        (false, t!("settings.conflicts_batch")),
+        (true, t!("settings.conflicts_individual")),
+    ]
+}
+
+pub(super) fn conflict_mode(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Copy,
+        t!("settings.conflict_mode"),
+        None,
+        choice(
+            "conflict-mode",
+            &conflict_modes(),
+            p.s.individual_conflicts,
+            |s, value| s.individual_conflicts = value,
+            p.ui,
+        ),
+    )
+}
+
 /// What a drag with no key held does.
 pub(super) fn drag_default_options() -> [(DragDefault, Cow<'static, str>); 2] {
     [
@@ -362,13 +384,15 @@ impl SettingsPanel {
     /// The command lines and the download route follow the settings changed elsewhere (a
     /// reset, its undo, an import), while they don't have the keyboard.
     pub(super) fn sync_text_boxes(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (copy, preview, switch, route) = {
+        let (copy, preview, switch, route, width, max_width) = {
             let s = &SettingsStore::global(cx).read(cx).settings;
             (
                 s.external_copy.clone(),
                 s.external_preview.clone(),
                 s.external_preview_switch.clone(),
                 s.update_route.clone(),
+                s.tab_width.to_string(),
+                s.tab_max_width.to_string(),
             )
         };
         for (input, text) in [
@@ -376,6 +400,8 @@ impl SettingsPanel {
             (self.preview_input.clone(), preview),
             (self.switch_input.clone(), switch),
             (self.route_input.clone(), route),
+            (self.tab_width_input.clone(), width),
+            (self.tab_max_width_input.clone(), max_width),
         ] {
             if input.focus_handle(cx).is_focused(window) {
                 continue;

@@ -239,6 +239,11 @@ pub(crate) fn undo_paths(undo: &crate::shell::Undo) -> Vec<PathBuf> {
             .flat_map(|i| [PathBuf::from(&i.now), i.parent.clone()])
             .collect(),
         crate::shell::Undo::Remove(paths) => paths.clone(),
+        crate::shell::Undo::RestoreNames(transfer, originals) => {
+            let mut paths = undo_paths(transfer);
+            paths.extend(originals.iter().map(|i| i.parent.clone()));
+            paths
+        }
     }
 }
 

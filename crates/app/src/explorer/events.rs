@@ -158,11 +158,6 @@ impl Explorer {
             | AppEvent::PreviewImages { .. }
             | AppEvent::PreviewFolderTotal { .. }
             | AppEvent::ZoomImage { .. }) => self.preview_result(event, cx),
-            AppEvent::PathFolders {
-                request,
-                dir,
-                folders,
-            } => self.handle_path_folders(request, &dir, folders, cx),
             AppEvent::ParentIo { column, event } => self.handle_parent_io(column, event, cx),
             AppEvent::LinkTargets { generation, found } => {
                 self.handle_link_targets(generation, found, cx);
@@ -551,6 +546,7 @@ impl Explorer {
     }
 
     pub(super) fn after_content_change(&mut self, cx: &mut Context<Self>) {
+        self.status_total.invalidate();
         self.tree_prune();
         self.tree_apply_restore(cx);
         self.ensure_sorted(cx);

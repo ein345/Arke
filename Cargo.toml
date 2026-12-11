@@ -208,6 +208,11 @@ codegen-units = 1
 opt-level = 3
 strip = "debuginfo"
 
+# Size-optimize the UI and its many generated view handlers. The directory, index, codec and
+# rendering crates keep their release speed optimizations.
+[profile.release.package.arke-app]
+opt-level = "s"
+
 # For trying a build on a device (`cargo xtask build ... --fast`, ARM64 especially): fat LTO with
 # one codegen unit is the slowest combination to build, so this one has no LTO and builds the
 # workspace crates incrementally. Not for releases, size budgets or performance numbers, which

@@ -481,11 +481,36 @@ pub fn invoke(
     client_point: (i32, i32),
     owner: Option<WindowRef>,
 ) -> Result<(), PlatformError> {
-    let part = take_part(session);
-    let thread = match &part {
-        Some(part) => &part.thread,
-        None => menu_thread().ok_or(PlatformError::MenuThreadStart)?,
-    };
+    if let Some(result) = invoke_part(session, id, client_point, owner) {
+        return result;
+    }
+    invoke_on(
+        menu_thread().ok_or(PlatformError::MenuThreadStart)?,
+        session,
+        id,
+        client_point,
+        owner,
+    )
+}
+
+/// Runs an independently read command on its own STA, even during a whole-menu query.
+pub fn invoke_part(
+    session: u64,
+    id: u32,
+    client_point: (i32, i32),
+    owner: Option<WindowRef>,
+) -> Option<Result<(), PlatformError>> {
+    let part = take_part(session)?;
+    Some(invoke_on(&part.thread, session, id, client_point, owner))
+}
+
+fn invoke_on(
+    thread: &MenuThread,
+    session: u64,
+    id: u32,
+    client_point: (i32, i32),
+    owner: Option<WindowRef>,
+) -> Result<(), PlatformError> {
     let (done, result) = flume::bounded(1);
     thread.send(Request::Invoke {
         session,

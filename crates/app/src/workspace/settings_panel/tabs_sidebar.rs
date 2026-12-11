@@ -7,13 +7,146 @@
 
 use std::borrow::Cow;
 
-use gpui::{AnyElement, Context};
+use gpui::{AnyElement, Context, Entity, Focusable as _, Subscription, Window, prelude::*};
 use rust_i18n::t;
 
 use super::rows::{card, choice, switch};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
-use crate::settings::{LastTabAction, NewTabAction, TabLayout};
+use crate::settings::{
+    DEFAULT_TAB_MAX_WIDTH, DEFAULT_TAB_WIDTH, LastTabAction, NewTabAction, Settings, SettingsStore,
+    TAB_WIDTH_RANGE, TabLayout, TabWidthMode,
+};
+use crate::text_input::{InputEvent, TextInput};
+
+pub(super) fn width_options() -> [(TabWidthMode, Cow<'static, str>); 3] {
+    [
+        (TabWidthMode::Default, t!("settings.tab_width_default")),
+        (TabWidthMode::Uniform, t!("settings.tab_width_uniform")),
+        (TabWidthMode::Automatic, t!("settings.tab_width_auto")),
+    ]
+}
+
+pub(super) fn width_mode(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::TabsTop,
+        t!("settings.tab_width_mode"),
+        None,
+        choice(
+            "tab-width-mode",
+            &width_options(),
+            p.s.tab_width_mode,
+            |s, v| s.tab_width_mode = v,
+            p.ui,
+        ),
+    )
+}
+
+pub(super) fn width_value(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let (label, input) = if p.s.tab_width_mode == TabWidthMode::Automatic {
+        (t!("settings.tab_max_width"), &p.panel.tab_max_width_input)
+    } else {
+        (t!("settings.tab_width"), &p.panel.tab_width_input)
+    };
+    card(
+        Icon::TabsTop,
+        label,
+        None,
+        crate::components::field(input, p.window, cx)
+            .debug_selector(|| "tab-width-input".to_owned())
+            .w(crate::theme::scaled_px(96.))
+            .into_any_element(),
+    )
+}
+
+impl SettingsPanel {
+    pub(super) fn width_input(
+        maximum: bool,
+        settings: &Settings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        subscriptions: &mut Vec<Subscription>,
+    ) -> Entity<TextInput> {
+        let default = if maximum {
+            DEFAULT_TAB_MAX_WIDTH
+        } else {
+            DEFAULT_TAB_WIDTH
+        };
+        let value = move |s: &Settings| {
+            if maximum {
+                s.tab_max_width
+            } else {
+                s.tab_width
+            }
+        };
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(default.to_string(), cx).key_stop();
+            input.set_text(value(settings).to_string(), cx);
+            input
+        });
+        subscriptions.push(cx.subscribe_in(
+            &input,
+            window,
+            move |this, input, event, window, cx| {
+                match event {
+                    InputEvent::Confirm => Self::save_width(input, maximum, default, cx),
+                    InputEvent::Cancel => {
+                        let old = value(&SettingsStore::global(cx).read(cx).settings);
+                        input.update(cx, |i, cx| i.set_text(old.to_string(), cx));
+                    }
+                    InputEvent::Changed => return,
+                }
+                window.focus(&this.focus, cx);
+            },
+        ));
+        let editor = input.clone();
+        subscriptions.push(
+            cx.on_blur(&input.focus_handle(cx), window, move |_, _, cx| {
+                Self::save_width(&editor, maximum, default, cx);
+            }),
+        );
+        input
+    }
+
+    fn save_width(input: &Entity<TextInput>, maximum: bool, default: u16, cx: &mut Context<Self>) {
+        let store = SettingsStore::global(cx);
+        let s = &store.read(cx).settings;
+        let current = if maximum {
+            s.tab_max_width
+        } else {
+            s.tab_width
+        };
+        let text = input.read(cx).committed_text();
+        let trimmed = text.trim();
+        let width = if trimmed.is_empty() {
+            default
+        } else {
+            trimmed.parse::<u32>().map_or(current, |width| {
+                u16::try_from(width)
+                    .unwrap_or(u16::MAX)
+                    .clamp(*TAB_WIDTH_RANGE.start(), *TAB_WIDTH_RANGE.end())
+            })
+        };
+        let normalized = width.to_string();
+        if text != normalized {
+            input.update(cx, |i, cx| i.set_text(normalized, cx));
+        }
+        if width != current {
+            store.update(cx, |store, cx| {
+                store.update(
+                    |s| {
+                        if maximum {
+                            s.tab_max_width = width;
+                        } else {
+                            s.tab_width = width;
+                        }
+                    },
+                    cx,
+                )
+            });
+        }
+    }
+}
 
 /// Side or top.
 pub(super) fn tab_layout_options() -> [(TabLayout, Cow<'static, str>); 2] {

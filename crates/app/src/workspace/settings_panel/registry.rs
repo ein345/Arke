@@ -939,6 +939,38 @@ pub(super) static ROWS: &[Row] = &[
         &s.tab_layout
     ))),
     Row::new(
+        (P::TabsWindows, G::Tabs, 11),
+        "tab-width-mode",
+        "settings.tab_width_mode",
+        tabs_sidebar::width_mode,
+    )
+    .holds(plain!(tab_width_mode, |s| label_of(
+        &tabs_sidebar::width_options(),
+        &s.tab_width_mode
+    ))),
+    Row::new(
+        (P::TabsWindows, G::Tabs, 12),
+        "tab-width",
+        "settings.tab_width",
+        tabs_sidebar::width_value,
+    )
+    .when(|p| p.s.tab_width_mode == crate::settings::TabWidthMode::Uniform)
+    .holds(plain!(tab_width, |s| Cow::Owned(format!(
+        "{} px",
+        s.tab_width
+    )))),
+    Row::new(
+        (P::TabsWindows, G::Tabs, 13),
+        "tab-max-width",
+        "settings.tab_max_width",
+        tabs_sidebar::width_value,
+    )
+    .when(|p| p.s.tab_width_mode == crate::settings::TabWidthMode::Automatic)
+    .holds(plain!(tab_max_width, |s| Cow::Owned(format!(
+        "{} px",
+        s.tab_max_width
+    )))),
+    Row::new(
         (P::TabsWindows, G::Tabs, 20),
         "one-tab-per-folder",
         "settings.one_tab_per_folder",
@@ -1043,6 +1075,17 @@ pub(super) static ROWS: &[Row] = &[
         files::verify_copies,
     )
     .holds(on_off!(verify_copies)),
+    Row::new(
+        (P::FileOps, G::Copy, 50),
+        "conflict-mode",
+        "settings.conflict_mode",
+        files::conflict_mode,
+    )
+    .words(&["conflict", "replace", "rename", "skip", "Directory Opus"])
+    .holds(plain!(individual_conflicts, |s| label_of(
+        &files::conflict_modes(),
+        &s.individual_conflicts
+    ))),
     Row::new(
         (P::FileOps, G::Delete, 10),
         "fast-recycle",

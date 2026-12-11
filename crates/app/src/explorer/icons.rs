@@ -177,14 +177,15 @@ impl IconSize {
     }
 
     /// Tooltip of the view switcher's Icons button, with the shortcut of a named size.
-    pub(crate) fn tooltip(self) -> Cow<'static, str> {
-        match self.named() {
-            Some(Named::Small) => t!("ctx.view_icons_small"),
-            Some(Named::Medium) => t!("ctx.view_icons_medium"),
-            Some(Named::Large) => t!("ctx.view_icons"),
-            Some(Named::ExtraLarge) => t!("ctx.view_icons_xl"),
-            None => t!("ctx.view_icons_custom", px = self.0),
-        }
+    pub(crate) fn tooltip(self, cx: &gpui::App) -> gpui::SharedString {
+        let action: &dyn gpui::Action = match self.named() {
+            Some(Named::Small) => &super::ViewIconsSmall,
+            Some(Named::Medium) => &super::ViewIconsMedium,
+            Some(Named::Large) => &super::ViewIcons,
+            Some(Named::ExtraLarge) => &super::ViewIconsExtraLarge,
+            None => return t!("ctx.view_icons_custom", px = self.0).into(),
+        };
+        crate::commands::action_tip(self.label().into(), action, cx)
     }
 
     /// The width the photo wall's columns are asked at for this size (#289): twice the icon's,

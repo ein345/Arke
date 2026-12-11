@@ -380,7 +380,9 @@ impl Explorer {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         spawn_thread("shell-submenu", move || {
-            let result = shell.fill_shell_submenu(session, index);
+            let result = shell.fill_shell_submenu(session, index).map(|rows| {
+                super::windows_menu::without_blocked(rows, &shell.blocked_shell_extensions())
+            });
             let _ = tx.send(AppEvent::ShellMenu(ShellMenuEvent::Submenu(Filled {
                 menu: serial,
                 session,

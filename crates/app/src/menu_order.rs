@@ -15,19 +15,21 @@ use std::cell::RefCell;
 
 /// The entries in their built-in order: a folder's menu, top to bottom (the folder
 /// background's "View" with the "New" it comes after there).
-pub(crate) const DEFAULT: [&str; 20] = [
+pub(crate) const DEFAULT: [&str; 22] = [
     "open",
     "new_tab",
     "new",
     "view",
     "search_folder",
     "pin",
+    "search_index",
     "terminal",
     "archive",
     "set_background",
     "import_settings",
     "move_new_folder",
     "new_window",
+    "open_split",
     "open_with",
     "shelf",
     "cloud",
@@ -39,7 +41,7 @@ pub(crate) const DEFAULT: [&str; 20] = [
 ];
 
 /// Entries that can be moved but not turned off.
-pub(crate) const CORE: [&str; 2] = ["open", "new"];
+pub(crate) const CORE: [&str; 1] = ["open"];
 
 /// `stored` as a whole order: its known keys in its order (each once), then each key it doesn't
 /// mention right after the one before it in the built-in order.
@@ -297,7 +299,7 @@ mod tests {
         ("Search", Some("search_folder")),
         ("—", Some("-")),
         ("Pin", Some("pin")),
-        ("Search network", None),
+        ("Search network", Some("search_index")),
         ("Terminal", Some("terminal")),
         ("—", Some("-")),
         ("Copy path", Some("copy_path")),
@@ -309,7 +311,8 @@ mod tests {
     #[test]
     fn a_moved_entry_joins_the_group_it_lands_in() {
         // Copy path dragged right under Open: it joins Open's group; its own keeps its separator.
-        let order = moved(&DEFAULT, 15, 1);
+        let index_of = |key| DEFAULT.iter().position(|item| *item == key).unwrap();
+        let order = moved(&DEFAULT, index_of("copy_path"), 1);
         assert_eq!(
             arranged(&FOLDER, &order),
             [
@@ -329,20 +332,19 @@ mod tests {
                 "[]"
             ]
         );
-        // Pin dragged to the very top: with the row that follows it, into Open's group. The icon
-        // row stays at the end.
-        let order = moved(&DEFAULT, 5, 0);
+        // Moving Pin leaves the independently configurable search command in its own group.
+        let order = moved(&DEFAULT, index_of("pin"), 0);
         assert_eq!(
             arranged(&FOLDER, &order),
             [
                 "Pin",
-                "Search network",
                 "Open",
                 "New tab",
                 "—",
                 "New",
                 "Search",
                 "—",
+                "Search network",
                 "Terminal",
                 "—",
                 "Copy path",

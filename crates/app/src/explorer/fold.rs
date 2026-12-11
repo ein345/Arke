@@ -27,7 +27,7 @@
 //!    ([`RowLayout::squeezed`]).
 //!
 //! "⋯" is one per row: the selection's, or with nothing selected one among the view tools. The
-//! view options button, new folder, paste and the preview and split toggles never fold: the
+//! view options button, new folder, paste, copy path and the preview and split toggles never fold: the
 //! flyout holds settings found nowhere else in the row's menus, and a toggle that changes the
 //! pane's width would fold away under the pointer that pressed it (and is the way out of a narrow
 //! pane).
@@ -55,6 +55,8 @@ pub(super) fn path_bar_width(pane: f32, scale: f32) -> f32 {
 /// The widths the selection's layouts are made of, as drawn.
 #[derive(Clone, Debug)]
 pub(super) struct SelectionParts {
+    /// Space for buttons that stay visible, including the gap to the foldable actions.
+    pub(super) fixed: f32,
     /// The buttons in the order they move into "⋯", the least used first.
     pub(super) buttons: Vec<f32>,
     /// What Copy to/Move to's labels add to the buttons (zero: they have none).
@@ -90,7 +92,7 @@ impl SelectionLayout {
         self.hidden > 0 || self.tools
     }
 
-    /// Every button is in "⋯": only "⋯" is drawn.
+    /// All foldable selection buttons are in "⋯". Fixed buttons stay beside it.
     pub(super) const fn folded(&self) -> bool {
         self.hidden >= self.buttons
     }
@@ -100,7 +102,7 @@ impl SelectionParts {
     /// How wide `layout` is drawn.
     pub(super) fn width(&self, layout: &SelectionLayout) -> f32 {
         if layout.folded() {
-            return self.more;
+            return self.fixed + self.more;
         }
         let shown = &self.buttons[layout.hidden.min(self.buttons.len())..];
         let labels = if layout.labels { self.labels } else { 0. };
@@ -109,7 +111,7 @@ impl SelectionParts {
         let pieces = shown.len() + usize::from(layout.more());
         let buttons: f32 = shown.iter().sum();
         let gaps = self.gap * pieces.saturating_sub(1) as f32;
-        buttons + labels + more + gaps
+        self.fixed + buttons + labels + more + gaps
     }
 
     /// The selection's layouts from the roomiest to the narrowest, each one step shorter than the
@@ -153,7 +155,7 @@ impl SelectionParts {
 /// What the row shows between the path bar and the view tools.
 #[derive(Clone, Debug)]
 pub(super) enum Info {
-    /// Nothing selected: paste, new folder and the comparison's chip, as wide as they were
+    /// Nothing selected: the visible folder buttons and comparison chip, as wide as they were
     /// drawn, which don't fold.
     Folder { rest: f32 },
     /// The selection's buttons, which give way in steps.
@@ -366,6 +368,7 @@ mod tests {
     /// and Delete come to 156 px.
     fn measured() -> SelectionParts {
         SelectionParts {
+            fixed: 0.,
             buttons: vec![28.; 5],
             labels: 0.,
             more: 26.,
@@ -467,6 +470,7 @@ mod tests {
     fn the_peer_labels_go_before_the_buttons() {
         let parts = SelectionParts {
             // Move to, Copy to (with the divider after the pair), Delete.
+            fixed: 0.,
             buttons: vec![34., 47., 28.],
             labels: 120.,
             more: 26.,
@@ -687,7 +691,7 @@ mod tests {
             more in 20_f32..32.,
             gap in 0_f32..8.,
         ) -> SelectionParts {
-            SelectionParts { buttons, labels, more, gap }
+            SelectionParts { fixed: 0., buttons, labels, more, gap }
         }
     }
 
@@ -887,7 +891,7 @@ mod tests {
         }
 
         /// While anything that folds is still drawn, the path bar keeps its share: squeezed, the
-        /// switcher is gone, Sort and the toggles are in "⋯", and the selection is "⋯" alone.
+        /// switcher is gone and all foldable actions are in "⋯".
         #[test]
         fn the_share_goes_last(
             parts in row(),

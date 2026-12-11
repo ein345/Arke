@@ -361,6 +361,8 @@ pub enum Undo {
     PutBack(Vec<PutBack>),
     /// Items the operation created (copies, new folders and files): recycled, so still recoverable.
     Remove(Vec<PathBuf>),
+    /// Undo the transfer, then restore the names of the destination files it moved aside.
+    RestoreNames(Box<Undo>, Vec<PutBack>),
 }
 
 /// One item to put back (see [`Undo::PutBack`]).
@@ -375,6 +377,14 @@ pub struct PutBack {
 }
 
 impl Undo {
+    /// The incoming items to select, verify or transfer again after undo.
+    pub fn transfer(&self) -> &Self {
+        match self {
+            Self::RestoreNames(transfer, _) => transfer.transfer(),
+            other => other,
+        }
+    }
+
     /// Whether the undo touches no item.
     pub const fn is_empty(&self) -> bool {
         self.len() == 0
@@ -385,6 +395,7 @@ impl Undo {
         match self {
             Self::PutBack(items) => items.len(),
             Self::Remove(paths) => paths.len(),
+            Self::RestoreNames(transfer, _) => transfer.len(),
         }
     }
 
@@ -393,6 +404,7 @@ impl Undo {
         match self {
             Self::PutBack(items) => items.first().map(|i| i.parent.as_path()),
             Self::Remove(paths) => paths.first().and_then(|p| p.parent()),
+            Self::RestoreNames(transfer, _) => transfer.target_dir(),
         }
     }
 }
@@ -413,6 +425,13 @@ pub enum Landing {
     Free,
     /// Under this other name, which nothing in its folder had ("Keep both").
     Renamed(String),
+    /// The operation runner first renames this existing file to `backup` in the same folder.
+    RenameExisting {
+        /// Free filename reserved for the old file.
+        backup: String,
+        /// The destination file as displayed when the user decided.
+        seen: Seen,
+    },
     /// On the file of the same name, which it replaces: the user chose "Replace" for that file,
     /// as the list showed it ([`SettledOp::replaced`]).
     Replaces,
@@ -447,7 +466,9 @@ impl Placed {
     pub fn target(&self) -> Option<PathBuf> {
         match &self.landing {
             Landing::Renamed(name) => Some(self.folder.join(name)),
-            Landing::Free | Landing::Replaces => Some(self.folder.join(self.source.file_name()?)),
+            Landing::Free | Landing::Replaces | Landing::RenameExisting { .. } => {
+                Some(self.folder.join(self.source.file_name()?))
+            }
             Landing::Duplicate => None,
         }
     }

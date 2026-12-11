@@ -144,14 +144,13 @@ impl Workspace {
     /// theirs, whichever is less. So the tabs take their normal width first and shrink only when
     /// the row is full, and the drag area is what is left over. `None` before the row was laid
     /// out (the strip then takes its content's width).
-    pub(super) fn title_strip_width(&self) -> Option<gpui::Pixels> {
+    pub(super) fn title_strip_width(&self, natural: gpui::Pixels) -> Option<gpui::Pixels> {
         let cells = &self.strip.title;
         let row = cells.row.get();
         if row <= gpui::Pixels::ZERO {
             return None;
         }
         let fold = self.title_fold();
-        let gap = theme::s_4();
         // The row's other parts, as `title_fold` counts them: the list button is always counted.
         let mut other =
             cells.tail.get() + tabstrip::title_chrome() + theme::h_ctl() + tabstrip::drag_min();
@@ -161,18 +160,6 @@ impl Workspace {
         if fold.new_tab {
             other += theme::h_ctl();
         }
-        // The tabs and the gaps between them, with a gap of slack for the strip's own first child.
-        let natural = self
-            .tabs
-            .iter()
-            .map(|tab| {
-                if tab.pinned {
-                    theme::scaled_px(tabstrip::PINNED_TAB_W)
-                } else {
-                    self.unpinned_tab_width()
-                }
-            })
-            .fold(gap, |sum, w| sum + w + gap);
         Some(natural.min((row - other).max(gpui::Pixels::ZERO)))
     }
 

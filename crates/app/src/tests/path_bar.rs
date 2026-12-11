@@ -48,8 +48,8 @@ fn path_bar_expands_environment_variables(cx: &mut TestAppContext) {
     );
 }
 
-/// Path bar autocomplete lists matching folders (not files); Down selects, Tab completes, Enter
-/// goes.
+/// Arrows fill in a folder and select its untyped suffix while keeping the same list of matches.
+/// Tab continues to its children, and Enter opens it.
 #[gpui::test]
 fn path_bar_suggests_folders(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -59,7 +59,7 @@ fn path_bar_suggests_folders(cx: &mut TestAppContext) {
             dir("Docs"),
             dir("Downloads"),
             dir("music"),
-            file("do.txt", 1),
+            file("dossier.txt", 1),
         ],
     );
     fs.insert_many(r"C:\p\Docs", 1);
@@ -70,13 +70,234 @@ fn path_bar_suggests_folders(cx: &mut TestAppContext) {
     assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "C:/p");
     cx.simulate_input(r"C:\p\do");
     wait_until(cx, &view, "suggestions", |v| {
-        v.suggestion_names() == ["Docs", "Downloads"]
+        v.suggestion_names() == ["Docs", "dossier.txt", "Downloads"]
     });
-    cx.simulate_keystrokes("down tab");
+    let input = view.update(cx, |v, _| v.path_input_for_test());
+    let selected =
+        |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text()[i.selection()].to_owned());
+    assert_eq!(selected(cx), "cs");
+    cx.simulate_keystrokes("up");
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "C:/p/downloads");
+    assert_eq!(selected(cx), "wnloads");
+    cx.simulate_keystrokes("down");
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "C:/p/docs");
+    assert_eq!(selected(cx), "cs");
+    assert_eq!(
+        view.update(cx, |v, _| v.suggestion_names()),
+        ["Docs", "dossier.txt", "Downloads"]
+    );
+    assert!(view.update(cx, |v, _| loaded(r"C:\p")(v)));
+    cx.simulate_keystrokes("tab");
     assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "C:/p/Docs/");
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "go", loaded(r"C:\p\Docs"));
     assert!(!super::path_bar::editing_path(cx));
+}
+
+#[gpui::test]
+fn path_bar_completes_a_drive_and_can_still_type_a_relative_name(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\work", 0);
+    fs.insert_many(r"D:\Software", 0);
+    fs.insert_many(r"D:\Source", 0);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\work");
+    wait_until(cx, &view, "load", loaded(r"C:\work"));
+    cx.simulate_keystrokes("ctrl-l");
+    let input = view.update(cx, |v, _| v.path_input_for_test());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_owned());
+    cx.simulate_input("d");
+    assert_eq!(text(cx), "d:/");
+    assert_eq!(input.read_with(cx, |i, _| i.selection()), 1..3);
+    cx.simulate_input("o");
+    assert_eq!(text(cx), "do");
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(text(cx), "d");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("D");
+    cx.simulate_input(":");
+    assert_eq!(input.read_with(cx, |i, _| i.selection()), 2..3);
+    wait_until(cx, &view, "drive folders", |v| {
+        v.suggestion_names() == ["Software", "Source"]
+    });
+    assert_eq!(text(cx), "D:/");
+    cx.simulate_keystrokes("right");
+    cx.simulate_input("s");
+    cx.simulate_keystrokes("down");
+    assert_eq!(text(cx), "D:/source");
+    assert_eq!(input.read_with(cx, |i, _| i.selection()), 4..9);
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(text(cx), "D:/s");
+    cx.simulate_keystrokes("up enter");
+    wait_until(cx, &view, "opened highlighted folder", loaded(r"D:\Source"));
+    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_input("D");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "opened drive root", loaded(r"D:\"));
+}
+
+#[gpui::test]
+fn path_bar_previews_unicode_and_substring_matches(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\work", vec![dir("资料库"), dir("甲资料")]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\work");
+    wait_until(cx, &view, "load", loaded(r"C:\work"));
+    cx.simulate_keystrokes("ctrl-l");
+    let input = view.update(cx, |v, _| v.path_input_for_test());
+    let selection =
+        |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text()[i.selection()].to_owned());
+    // A phonetic letter belongs to the IME until it commits the folder prefix.
+    cx.update(|window, cx| {
+        input.update(cx, |i, cx| {
+            i.replace_and_mark_text_in_range(None, "z", None, window, cx);
+        });
+    });
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "z");
+    assert!(view.update(cx, |v, _| v.suggestion_names().is_empty()));
+    cx.update(|window, cx| {
+        input.update(cx, |i, cx| {
+            i.replace_text_in_range(None, "资", window, cx);
+        });
+    });
+    wait_until(cx, &view, "matching folders", |v| {
+        v.suggestion_names() == ["资料库", "甲资料"]
+    });
+    assert_eq!(selection(cx), "料库");
+    cx.simulate_keystrokes("down");
+    assert_eq!(selection(cx), "甲资料");
+    cx.simulate_input("产");
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "资产");
+    cx.simulate_keystrokes("escape");
+    assert!(view.update(cx, |v, _| loaded(r"C:\work")(v)));
+}
+
+#[gpui::test]
+fn path_bar_previews_the_first_match_and_accepts_both_separators(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    for name in ["Soft", "Software", "Source"] {
+        fs.insert_many(Path::new(r"D:\").join(name), 0);
+    }
+    fs.insert_dir(r"D:\Software", vec![file("README.md", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"D:\");
+    wait_until(cx, &view, "load", loaded(r"D:\"));
+    let input = view.update(cx, |v, _| v.path_input_for_test());
+    let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_owned());
+    let selected =
+        |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text()[i.selection()].to_owned());
+    for slash in ["/", "\\"] {
+        cx.simulate_keystrokes("ctrl-l");
+        cx.simulate_input("D:/So");
+        wait_until(cx, &view, "all three matches", |v| {
+            v.suggestion_names() == ["Soft", "Software", "Source"]
+        });
+        assert_eq!(text(cx), "D:/Soft");
+        assert_eq!(selected(cx), "ft");
+        cx.simulate_input("f");
+        assert_eq!(selected(cx), "t");
+        cx.simulate_input("t");
+        assert_eq!(selected(cx), "");
+        assert_eq!(
+            view.update(cx, |v, _| v.suggestion_names()),
+            ["Soft", "Software"]
+        );
+        cx.simulate_keystrokes("down");
+        assert_eq!(selected(cx), "ware");
+        cx.simulate_input(slash);
+        assert_eq!(text(cx), "D:/Software/");
+        assert_eq!(selected(cx), "");
+        wait_until(cx, &view, "child file", |v| {
+            v.suggestion_names() == ["README.md"]
+        });
+        assert_eq!(text(cx), "D:/Software/");
+        cx.simulate_input("R");
+        assert_eq!(selected(cx), "EADME.md");
+        cx.simulate_input(slash);
+        assert_eq!(text(cx), "D:/Software/README.md/");
+        assert_eq!(selected(cx), "");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, &view, "opened and selected the file", |v| {
+            selected_name(v).as_deref() == Some("README.md")
+                && shell.opened.lock().as_slice() == [PathBuf::from(r"D:\Software\README.md")]
+        });
+        shell.opened.lock().clear();
+    }
+}
+
+#[gpui::test]
+fn clicking_a_path_suggestion_fills_the_editor_and_keeps_typing_focus(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\work", vec![dir("Soft"), dir("Software")]);
+    fs.insert_dir(r"C:\work\Software", vec![file("readme.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\work");
+    wait_until(cx, &view, "load", loaded(r"C:\work"));
+    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_input("Sof");
+    wait_until(cx, &view, "two matching folders", |v| {
+        v.suggestion_names() == ["Soft", "Software"]
+    });
+    let row = cx.debug_bounds("path-suggestion-1").unwrap();
+    let bar = cx.debug_bounds("path-bar").unwrap();
+    assert!(row.right() >= bar.right() - gpui::px(12.));
+    cx.simulate_click(
+        gpui::point(row.right() - gpui::px(3.), row.center().y),
+        gpui::Modifiers::none(),
+    );
+    wait_until(cx, &view, "clicked folder's children", |v| {
+        v.suggestion_names() == ["readme.txt"]
+    });
+    assert_eq!(
+        view.update(cx, |v, cx| v.path_text(cx)),
+        "C:/work/Software/"
+    );
+    assert!(view.update(cx, |v, _| loaded(r"C:\work")(v)));
+    cx.simulate_input("rea");
+    click_drawn(cx, "path-suggestion-0");
+    let input = view.update(cx, |v, _| v.path_input_for_test());
+    input.read_with(cx, |i, _| {
+        assert_eq!(i.text(), "C:/work/Software/readme.txt");
+        assert_eq!(i.selection(), i.text().len()..i.text().len());
+    });
+    assert!(editing_path(cx));
+    assert!(shell.opened.lock().is_empty());
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "Enter opens clicked file", |v| {
+        selected_name(v).as_deref() == Some("readme.txt")
+            && shell.opened.lock().as_slice() == [PathBuf::from(r"C:\work\Software\readme.txt")]
+    });
+}
+
+#[gpui::test]
+fn path_bar_can_reach_matches_beyond_the_first_page(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let files = (0..200)
+        .map(|i| file(&format!("report{i}.txt"), 1))
+        .collect();
+    fs.insert_dir(r"C:\work", files);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\work");
+    wait_until(cx, &view, "load", loaded(r"C:\work"));
+    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_input("report");
+    wait_until(cx, &view, "entire listing", |v| {
+        v.suggestion_names().len() == 200
+    });
+    cx.simulate_keystrokes("up");
+    assert_eq!(
+        view.update(cx, |v, cx| v.path_text(cx)),
+        "C:/work/report199.txt"
+    );
+    screen::connect(cx);
+    let tree = screen::Screen::read(cx);
+    assert!(
+        tree.with_role("MenuItem")
+            .any(|r| r.label() == "report199.txt")
+    );
+    assert!(
+        tree.with_role("MenuItem").count() < 200,
+        "only visible rows are drawn"
+    );
 }
 
 /// Ctrl+Shift+C copies selected paths quoted, one per line, or the current folder if nothing is
@@ -95,11 +316,22 @@ fn copy_as_path_and_the_path_bar_menu(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-shift-c");
     wait_shell("copy", || copied(&shell).is_some());
     assert_eq!(copied(&shell).as_deref(), Some(r#""//nas/share""#));
+    *shell.clipboard_text.lock() = None;
+    click_drawn_with(cx, "sel-copy-path", gpui::Modifiers::none());
+    wait_shell("copy folder from the pane bar", || copied(&shell).is_some());
+    assert_eq!(copied(&shell).as_deref(), Some(r#""//nas/share""#));
 
     // Two selected: one per line.
     *shell.clipboard_text.lock() = None;
     cx.simulate_keystrokes("down shift-down ctrl-shift-c");
     wait_shell("copy selection", || copied(&shell).is_some());
+    let from_keys = copied(&shell);
+    *shell.clipboard_text.lock() = None;
+    click_drawn_with(cx, "sel-copy-path", gpui::Modifiers::none());
+    wait_shell("copy selection from the pane bar", || {
+        copied(&shell).is_some()
+    });
+    assert_eq!(copied(&shell), from_keys);
     assert_eq!(
         copied(&shell).as_deref(),
         Some(concat!(

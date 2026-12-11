@@ -41,9 +41,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Unsplits, keeping `keep` and closing the other side, as closing a tab does: Ctrl+Shift+T
-    /// brings it back as a tab of its own. Splitting and unsplitting over and over doesn't pile
-    /// up tabs (#796).
+    /// Moves the right pane into a neighboring tab and keeps the chosen pane active.
     pub(super) fn unsplit(
         &mut self,
         tab_ix: usize,
@@ -51,10 +49,27 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tabs.get(tab_ix).is_none_or(|t| !t.is_split()) {
+        let Some(tab) = self.tabs.get_mut(tab_ix).filter(|t| t.is_split()) else {
             return;
+        };
+        let compared = tab.compare.take().is_some();
+        for pane in &tab.panes {
+            pane.view.update(cx, |e, cx| {
+                if compared {
+                    e.set_compare(None, cx);
+                }
+                e.set_pane_info(PaneInfo::default(), cx);
+            });
         }
-        self.close_pane(tab_ix, 1 - keep.min(1), window, cx);
+        let mut right = Tab::new(tab.panes.remove(1));
+        right.pinned = tab.pinned;
+        tab.active_pane = 0;
+        tab.ratio = 0.5;
+        tab.synced = false;
+        self.tabs.insert(tab_ix + 1, right);
+        self.active = tab_ix + keep.min(1);
+        self.focus_active(window, cx);
+        cx.notify();
     }
 
     /// Drops tab `from` on the right half of the content area: merges it with tab `into` as a split, `from` on the right.

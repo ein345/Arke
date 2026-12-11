@@ -223,7 +223,7 @@ fn rename_one(
 }
 
 /// Renames `from` to `to` (both `\\?\`): fails if `to` exists, and never copies across volumes.
-fn move_one(from: &Path, to: &Path) -> windows::core::Result<()> {
+pub(super) fn move_one(from: &Path, to: &Path) -> windows::core::Result<()> {
     let from = HSTRING::from(from.as_os_str());
     let to = HSTRING::from(to.as_os_str());
     // SAFETY: both strings are NUL-terminated and outlive the call; no flags means no replacing

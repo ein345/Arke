@@ -146,7 +146,7 @@ impl SharedSizes {
     }
 
     /// The total size of the folder `path`, for a place that shows one folder's size whatever the
-    /// "Calculate folder sizes" setting says (the preview pane, the status row). A recent size in
+    /// "Calculate folder sizes" setting says (the preview pane). A recent size in
     /// the cache is used as it is; otherwise the folder is walked (waiting for one of the
     /// [`WALKS_AT_ONCE`] slots, like the list's) and the totals found on the way are kept for the
     /// list. `None` if cancelled or the folder can't be read. Background thread.
@@ -212,21 +212,37 @@ impl TotalWalk {
         cx: &mut App,
         done: impl FnOnce(Option<u64>) + Send + 'static,
     ) -> Self {
+        Self::run(cx, move |shared, cancel| {
+            let bytes = (!arke_core::remote::is_remote(&path))
+                .then(|| shared.total_of(&*fs, &path, cancel))
+                .flatten();
+            done(bytes);
+        })
+    }
+
+    /// Run a status-row scan under the same concurrency limit as other folder walks.
+    pub(super) fn for_status(
+        cx: &mut App,
+        scan: impl FnOnce(&AtomicBool) -> Option<u64> + Send + 'static,
+        done: impl FnOnce(Option<u64>) + Send + 'static,
+    ) -> Self {
+        Self::run(cx, move |shared, cancel| {
+            let bytes = shared.walk_slot(cancel).and_then(|_slot| scan(cancel));
+            done(bytes);
+        })
+    }
+
+    fn run(cx: &mut App, work: impl FnOnce(&SharedSizes, &AtomicBool) + Send + 'static) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let walk = Self {
             cancel: Arc::clone(&cancel),
         };
-        if arke_core::remote::is_remote(&path) {
-            done(None);
-            return walk;
-        }
         let shared = shared(cx);
         spawn_thread("folder-total", move || {
             // Not in tests, as the list's workers (see `start_size_worker`).
             #[cfg(not(test))]
             crate::platform::sys::lower_io_priority();
-            let bytes = shared.total_of(&*fs, &path, &cancel);
-            done(bytes);
+            work(&shared, &cancel);
         });
         walk
     }

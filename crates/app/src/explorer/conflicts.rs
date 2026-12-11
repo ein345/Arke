@@ -32,7 +32,7 @@ use super::AppEvent;
 use crate::shell::{FileOp, Landing, OpOutcome, OpProgress, Placed, Seen, SettledOp};
 
 /// What the user chose for one conflicting item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Choice {
     /// It lands under a free name ("a (2).txt"), beside what is there.
     KeepBoth,
@@ -40,6 +40,10 @@ pub(crate) enum Choice {
     Replace,
     /// It stays where it is.
     Skip,
+    /// Keep the incoming name and give the existing file a free numbered name.
+    RenameExisting,
+    /// Use this user-entered filename for the incoming item.
+    Named(String),
 }
 
 impl Choice {
@@ -51,6 +55,7 @@ impl Choice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Side {
     pub(crate) is_dir: bool,
+    pub(crate) regular_file: bool,
     pub(crate) size: u64,
     pub(crate) modified: Option<SystemTime>,
 }
@@ -59,6 +64,7 @@ impl Side {
     fn of(entry: &Entry) -> Self {
         Self {
             is_dir: entry.is_dir_like(),
+            regular_file: entry.kind == EntryKind::File,
             size: entry.size,
             modified: entry.modified,
         }
@@ -67,6 +73,7 @@ impl Side {
     /// An item that couldn't be read: shown as a file with nothing known about it.
     const UNKNOWN: Self = Self {
         is_dir: false,
+        regular_file: false,
         size: 0,
         modified: None,
     };
@@ -77,6 +84,8 @@ impl Side {
 pub(crate) struct Conflict {
     /// The item being copied or moved.
     pub(crate) source: PathBuf,
+    /// Existing target, with the spelling in the destination listing.
+    pub(crate) target: PathBuf,
     /// Its place from the destination: its name, or `Docs\a.txt` inside a folder that merges.
     pub(crate) rel: Arc<str>,
     /// The item being copied or moved, and what has its name there.
@@ -88,9 +97,17 @@ pub(crate) struct Conflict {
 }
 
 impl Conflict {
+    pub(super) fn comparable_files(&self) -> bool {
+        self.replaceable && self.existing.regular_file && self.incoming.regular_file
+    }
+
     /// Whether `choice` can be made for it.
-    pub(crate) fn allows(&self, choice: Choice) -> bool {
-        choice != Choice::Replace || self.replaceable
+    pub(crate) fn allows(&self, choice: &Choice) -> bool {
+        match choice {
+            Choice::Replace => self.replaceable,
+            Choice::RenameExisting => self.comparable_files(),
+            _ => true,
+        }
     }
 
     /// Which side is newer: `Some(true)` the item being copied or moved, `Some(false)` what is
@@ -130,6 +147,33 @@ pub(crate) struct Scan {
     /// The names in each folder items land in (by [`arke_core::path::key`]), lowercased: what is
     /// there and what the operation puts there under the items' own names.
     taken: HashMap<String, HashSet<String>>,
+}
+
+impl Scan {
+    pub(super) fn name_available(&self, ix: usize, name: &str, choices: &[Choice]) -> bool {
+        let Some(folder) = self.conflicts.get(ix).and_then(|c| c.target.parent()) else {
+            return false;
+        };
+        if arke_core::path::validate_file_name(name).is_err() {
+            return false;
+        }
+        let key = path_key(folder);
+        let name = name.to_lowercase();
+        !self
+            .taken
+            .get(&key)
+            .is_some_and(|names| names.contains(&name))
+            && !self
+                .conflicts
+                .iter()
+                .zip(choices)
+                .enumerate()
+                .any(|(i, (c, choice))| {
+                    i != ix
+                        && matches!(choice, Choice::Named(n) if n.to_lowercase() == name)
+                        && c.target.parent().is_some_and(|p| path_key(p) == key)
+                })
+    }
 }
 
 /// The names in `folder`, lowercased, with their entries; `None` when it can't be read.
@@ -227,15 +271,18 @@ impl Scanner<'_> {
                 });
             }
         }
+        let replaceable =
+            !incoming.is_dir_like() && !existing.is_dir_like() && existing.modified.is_some();
         let (incoming, existing) = (Side::of(incoming), Side::of(existing));
         let conflict = Conflict {
             source: source.to_path_buf(),
+            target,
             rel: Arc::from(rel),
             incoming,
             existing,
             // Replacing is allowed only while the file there is the one listed, which takes
             // knowing when it was last written.
-            replaceable: !incoming.is_dir && !existing.is_dir && existing.modified.is_some(),
+            replaceable,
         };
         Some(self.ask(conflict, folder))
     }
@@ -331,6 +378,7 @@ pub(crate) fn scan(fs: &dyn Fs, op: &FileOp, cancel: &AtomicBool) -> Option<Scan
             // Another item of this operation takes the name first.
             let conflict = Conflict {
                 source: source.clone(),
+                target: dest.join(&name),
                 rel: Arc::from(name.as_str()),
                 incoming: side,
                 existing: earlier,
@@ -355,6 +403,7 @@ pub(crate) fn scan(fs: &dyn Fs, op: &FileOp, cancel: &AtomicBool) -> Option<Scan
             (Some(existing), None) => {
                 let conflict = Conflict {
                     source: source.clone(),
+                    target: dest.join(&*existing.name),
                     rel: Arc::from(name.as_str()),
                     incoming: side,
                     existing: Side::of(existing),
@@ -386,10 +435,25 @@ pub(crate) fn settle(scan: &Scan, choices: &[Choice]) -> Option<SettledOp> {
         choices,
         is_move: matches!(scan.op, FileOp::Move { .. }),
         taken: scan.taken.clone(),
+        explicit_names: HashSet::new(),
         items: Vec::new(),
         replaced: Vec::new(),
         emptied: Vec::new(),
     };
+    // Reserve explicit names before generating any automatic ones in the same folder.
+    for (ix, (conflict, choice)) in scan.conflicts.iter().zip(choices).enumerate() {
+        if let Choice::Named(name) = choice
+            && let Some(parent) = conflict.target.parent()
+            && arke_core::path::validate_file_name(name).is_ok()
+            && settling
+                .taken
+                .entry(path_key(parent))
+                .or_default()
+                .insert(name.to_lowercase())
+        {
+            settling.explicit_names.insert(ix);
+        }
+    }
     // The top-level items that go anywhere, for the operation's own list of sources.
     let mut kept: HashSet<String> = HashSet::new();
     for node in &scan.nodes {
@@ -426,6 +490,7 @@ struct Settling<'a> {
     choices: &'a [Choice],
     is_move: bool,
     taken: HashMap<String, HashSet<String>>,
+    explicit_names: HashSet<usize>,
     items: Vec<Placed>,
     replaced: Vec<Seen>,
     emptied: Vec<PathBuf>,
@@ -454,13 +519,36 @@ impl<'a> Settling<'a> {
                 let choice = self
                     .choices
                     .get(*ix)
-                    .copied()
-                    .filter(|c| conflict.allows(*c))
+                    .cloned()
+                    .filter(|c| conflict.allows(c))
+                    .filter(|c| !matches!(c, Choice::Named(_)) || self.explicit_names.contains(ix))
                     .unwrap_or(Choice::KeepBoth);
                 let source = conflict.source.as_path();
                 let name = source.file_name()?.to_string_lossy().into_owned();
                 match choice {
                     Choice::Skip => return None,
+                    Choice::Named(name) => {
+                        self.items
+                            .push(placed(source, folder, Landing::Renamed(name)));
+                    }
+                    Choice::RenameExisting => {
+                        let names = self.taken.entry(path_key(folder)).or_default();
+                        let existing_name = conflict.target.file_name()?.to_string_lossy();
+                        let backup = crate::remote_shell::free_name(&existing_name, false, names);
+                        names.insert(backup.to_lowercase());
+                        self.items.push(placed(
+                            source,
+                            folder,
+                            Landing::RenameExisting {
+                                backup,
+                                seen: Seen {
+                                    path: conflict.target.clone(),
+                                    size: conflict.existing.size,
+                                    modified: conflict.existing.modified,
+                                },
+                            },
+                        ));
+                    }
                     Choice::KeepBoth => {
                         let names = self.taken.entry(path_key(folder)).or_default();
                         let free =
@@ -516,7 +604,7 @@ fn answered_before(conflicts: &[Conflict], earlier: &[(Conflict, Choice)]) -> Op
             earlier
                 .iter()
                 .find(|(before, _)| before == c)
-                .map(|(_, choice)| *choice)
+                .map(|(_, choice)| choice.clone())
         })
         .collect()
 }
@@ -549,7 +637,12 @@ pub(crate) fn settle_with_user(
     if scan.conflicts.is_empty() {
         return Ok(settle(&scan, &[]));
     }
-    if let Some(choices) = answered_before(&scan.conflicts, earlier) {
+    if let Some(choices) = answered_before(&scan.conflicts, earlier)
+        && choices.iter().enumerate().all(|(ix, choice)| match choice {
+            Choice::Named(name) => scan.name_available(ix, name, &choices),
+            _ => true,
+        })
+    {
         return Ok(settle(&scan, &choices));
     }
     let (reply, answer) = flume::bounded(1);
@@ -680,10 +773,10 @@ mod tests {
         assert_eq!(replaceable, [true, false, true, false]);
         let a = &scan.conflicts[0];
         assert_eq!(a.incoming_newer(), Some(true));
-        assert!(a.allows(Choice::Replace));
+        assert!(a.allows(&Choice::Replace));
         assert_eq!(scan.conflicts[2].incoming_newer(), Some(true));
-        assert!(!scan.conflicts[1].allows(Choice::Replace));
-        assert!(scan.conflicts[1].allows(Choice::KeepBoth));
+        assert!(!scan.conflicts[1].allows(&Choice::Replace));
+        assert!(scan.conflicts[1].allows(&Choice::KeepBoth));
     }
 
     /// Each answer lands as chosen: Keep both under a name free in its folder and unique in the
@@ -846,7 +939,7 @@ mod tests {
         let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
         let scan = scanned(&fs, &copy(&sources, r"C:\to"));
         assert_eq!(scan.conflicts.len(), 3000);
-        let settled = settle(&scan, &[Choice::KeepBoth; 3000]).unwrap();
+        let settled = settle(&scan, &vec![Choice::KeepBoth; 3000]).unwrap();
         let unique: HashSet<String> = settled
             .items
             .iter()
@@ -910,7 +1003,7 @@ mod tests {
         let scan = scanned(&fs, &moving(&[r"C:\src\Skill"], r"C:\dst"));
         assert!(!scan.merges);
         assert_eq!(rels(&scan), ["Skill"]);
-        assert!(!scan.conflicts[0].allows(Choice::Replace));
+        assert!(!scan.conflicts[0].allows(&Choice::Replace));
 
         let fs = linked_tree();
         fs.insert_dir(r"C:\dst\Shared", vec![file("a.md", 1, 10)]);
@@ -941,6 +1034,7 @@ mod tests {
     #[test]
     fn earlier_answers_hold_only_for_the_same_conflicts() {
         let conflict = |size: u64| Conflict {
+            target: PathBuf::from(r"C:\dst\a.txt"),
             source: PathBuf::from(r"C:\src\a.txt"),
             rel: Arc::from("a.txt"),
             incoming: Side::of(&file("a.txt", 1, 10)),

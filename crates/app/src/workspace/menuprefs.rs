@@ -2,7 +2,7 @@
 //! the menu (#263) and turned off with its switch, with a live preview of the folder context menu
 //! on the right.
 //!
-//! Core entries (open, cut, copy, rename, delete, paste, new) cannot be hidden.
+//! Core entries (open, cut, copy, rename, delete, paste) cannot be hidden.
 //! Stores stable keys in `Settings::menu_hidden` and `Settings::menu_order` (`menu_order.rs`);
 //! `explorer/menu/build.rs` applies them.
 //!
@@ -262,7 +262,7 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
     },
     MenuPref {
         key: "new",
-        switch_id: None,
+        switch_id: Some("menu-pref-new"),
         icon: Icon::Plus,
         label: &["menu.new"],
         note: None,
@@ -287,6 +287,13 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
         icon: Icon::Pin,
         label: &["sidebar.add_favorite", "sidebar.remove_favorite"],
         note: None,
+    },
+    MenuPref {
+        key: "search_index",
+        switch_id: Some("menu-pref-search_index"),
+        icon: Icon::Search,
+        label: &["sidebar.unsearch_network", "sidebar.search_network"],
+        note: Some("menupref.folders"),
     },
     MenuPref {
         key: "terminal",
@@ -328,6 +335,13 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
         switch_id: Some("menu-pref-new_window"),
         icon: Icon::External,
         label: &["menu.open_new_window"],
+        note: Some("menupref.folders"),
+    },
+    MenuPref {
+        key: "open_split",
+        switch_id: Some("menu-pref-open_split"),
+        icon: Icon::Split,
+        label: &["menu.open_in_split"],
         note: Some("menupref.folders"),
     },
     MenuPref {
@@ -1011,6 +1025,7 @@ fn preview_rows(s: &Settings) -> Vec<Option<PreviewRow>> {
         row("search_folder", Icon::Search, "menu.search_in_folder"),
         None,
         row("pin", Icon::Pin, "sidebar.add_favorite"),
+        row("search_index", Icon::Search, "sidebar.unsearch_network"),
         row("terminal", Icon::Terminal, "menu.open_terminal"),
         None,
         Some(preview_row(
@@ -1025,6 +1040,7 @@ fn preview_rows(s: &Settings) -> Vec<Option<PreviewRow>> {
         ),
         None,
         row("new_window", Icon::External, "menu.open_new_window"),
+        row("open_split", Icon::Split, "menu.open_in_split"),
         Some(preview_row(Some("open_with"), Icon::OpenWith, open_with)),
         row("shelf", Icon::Shelf, "menu.add_to_shelf"),
         row("copy_path", Icon::CopyPath, "menu.copy_path"),

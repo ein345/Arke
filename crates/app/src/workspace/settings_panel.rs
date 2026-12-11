@@ -166,6 +166,8 @@ pub(crate) struct SettingsPanel {
     expanded: HashSet<&'static str>,
     /// Background image path input.
     image_input: Entity<TextInput>,
+    tab_width_input: Entity<TextInput>,
+    tab_max_width_input: Entity<TextInput>,
     /// Installed fonts, listed in the background when the page opens.
     fonts: Rc<Vec<SharedString>>,
     /// Selected category index.
@@ -643,6 +645,8 @@ impl SettingsPanel {
             input
         });
         subscriptions.push(cx.subscribe_in(&image_input, window, Self::on_image_input));
+        let [tab_width_input, tab_max_width_input] = [false, true]
+            .map(|maximum| Self::width_input(maximum, &settings, window, cx, &mut subscriptions));
         let import_input =
             cx.new(|cx| TextInput::new(t!("backup.import_placeholder").to_string(), cx).key_stop());
         subscriptions.push(cx.subscribe_in(&import_input, window, Self::on_import_input));
@@ -753,6 +757,8 @@ impl SettingsPanel {
                 HashSet::new()
             },
             image_input,
+            tab_width_input,
+            tab_max_width_input,
             fonts: Rc::default(),
             category: 0,
             index_watch: None,
@@ -1362,6 +1368,14 @@ impl Render for SettingsPanel {
 impl SettingsPanel {
     pub(crate) fn accent_input_for_test(&self) -> Entity<TextInput> {
         self.accent_input.clone()
+    }
+
+    pub(crate) fn tab_width_input_for_test(&self, maximum: bool) -> Entity<TextInput> {
+        if maximum {
+            self.tab_max_width_input.clone()
+        } else {
+            self.tab_width_input.clone()
+        }
     }
 
     /// Vertical scroll offsets of the page and of the report text box.

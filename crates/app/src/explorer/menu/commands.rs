@@ -345,8 +345,10 @@ impl Explorer {
     pub(in crate::explorer) fn copy_paths(&self, targets: &[(PathBuf, bool)]) {
         // Same as Explorer's "Copy as path": each path quoted, one per line.
         let text = if targets.is_empty() {
-            self.current_path()
-                .map_or_default(|p| format!("\"{}\"", arke_core::path::display_slashes(p)))
+            let Some(path) = self.current_path() else {
+                return;
+            };
+            format!("\"{}\"", arke_core::path::display_slashes(path))
         } else {
             targets
                 .iter()

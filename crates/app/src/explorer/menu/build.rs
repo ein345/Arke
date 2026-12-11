@@ -1079,6 +1079,8 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
             C::CopyPath => Some("copy_path"),
             C::CopyRelativePath => Some("relative_path"),
             C::SearchInFolder => Some("search_folder"),
+            C::ToggleSearchNetwork => Some("search_index"),
+            C::OpenInSplit => Some("open_split"),
             C::RevealInExplorer => Some("reveal"),
             C::Properties => Some("properties"),
             C::SetBackground => Some("set_background"),
@@ -1096,8 +1098,7 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
             _ => None,
         },
         MenuEntry::Submenu { shell: true, .. } => Some("more_options"),
-        // "New" is a basic entry: always shown.
-        MenuEntry::Submenu { key, .. } => (*key).filter(|k| *k != "new"),
+        MenuEntry::Submenu { key, .. } => *key,
         MenuEntry::Actions(_) | MenuEntry::Separator => None,
     }
 }

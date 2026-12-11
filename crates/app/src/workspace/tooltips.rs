@@ -59,6 +59,21 @@ pub(crate) trait TooltipBelowExt:
     #[must_use]
     fn tooltip_below(self, text: impl Into<SharedString>) -> Self {
         let text: SharedString = text.into();
+        self.tooltip_below_with(move |_| text.clone())
+    }
+
+    /// Look up the shortcut when hovered so reassigned and unbound actions are shown correctly.
+    #[must_use]
+    fn tooltip_below_for_action(
+        self,
+        label: impl Into<SharedString>,
+        action: impl gpui::Action,
+    ) -> Self {
+        let label = label.into();
+        self.tooltip_below_with(move |cx| crate::commands::action_tip(label.clone(), &action, cx))
+    }
+
+    fn tooltip_below_with(self, text: impl Fn(&App) -> SharedString + 'static) -> Self {
         let anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>> =
             std::rc::Rc::default();
         let probe = Rc::clone(&anchor);
@@ -80,7 +95,7 @@ pub(crate) trait TooltipBelowExt:
             let pad = anchor.get().map_or(px(0.), |b| {
                 (b.bottom() + theme::tooltip_gap() - top).max(px(0.))
             });
-            let text = text.clone();
+            let text = text(cx);
             cx.new(|_| TooltipBelow { text, pad }).into()
         })
     }
@@ -112,6 +127,9 @@ fn tooltip_card(text: &SharedString) -> AnyElement {
     // Tooltips lay out at minimum size (max_w has no effect), so long text gets an explicit width to wrap.
     let long = text.chars().count() > 48;
     let card = div()
+        .id("tooltip-card")
+        .role(gpui::Role::Tooltip)
+        .aria_label(text.clone())
         .debug_selector(|| "tooltip-card".to_owned())
         .px(theme::s_8())
         .py(theme::s_4())

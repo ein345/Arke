@@ -135,6 +135,7 @@ mod lenient {
 
     fields!(
         tab_layout,
+        tab_width_mode,
         tab_strip_place,
         new_tab,
         last_tab,
@@ -212,6 +213,20 @@ pub(crate) enum TabLayout {
     /// Tabs on top (browsers, Windows 11 Explorer).
     Horizontal,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TabWidthMode {
+    #[default]
+    Default,
+    Uniform,
+    Automatic,
+}
+
+/// Logical pixels at 100% scale. The minimum leaves room for a tab's icon and close button.
+pub(crate) const TAB_WIDTH_RANGE: std::ops::RangeInclusive<u16> = 56..=1000;
+pub(crate) const DEFAULT_TAB_WIDTH: u16 = 200;
+pub(crate) const DEFAULT_TAB_MAX_WIDTH: u16 = 280;
 
 /// Where the navigation group (back, forward, refresh, edit layout) is drawn (#707). Not in the
 /// title bar: there it would take the tabs' room, and the sidebar's top row is in that band
@@ -889,6 +904,10 @@ pub(crate) struct Settings {
     pub(crate) recent: Vec<PathBuf>,
     #[serde(deserialize_with = "lenient::tab_layout")]
     pub(crate) tab_layout: TabLayout,
+    #[serde(deserialize_with = "lenient::tab_width_mode")]
+    pub(crate) tab_width_mode: TabWidthMode,
+    pub(crate) tab_width: u16,
+    pub(crate) tab_max_width: u16,
     /// Where the tab strip is drawn with the tabs on top (layout edit mode).
     #[serde(deserialize_with = "lenient::tab_strip_place")]
     pub(crate) tab_strip_place: TabStripPlace,
@@ -1069,6 +1088,8 @@ pub(crate) struct Settings {
     /// Copies of new items on local SSDs done by Arke, several files at once, instead of the
     /// Windows engine (`platform/src/windows/fast_copy.rs`).
     pub(crate) fast_copy: bool,
+    /// Review name conflicts individually instead of in the batch list.
+    pub(crate) individual_conflicts: bool,
     #[serde(deserialize_with = "lenient::language")]
     pub(crate) language: Language,
     /// What a drag of files with no key held does: File Explorer's rule (a move on the same
@@ -1261,6 +1282,9 @@ impl Default for Settings {
             recycle_pinned: true,
             recent: Vec::new(),
             tab_layout: TabLayout::default(),
+            tab_width_mode: TabWidthMode::default(),
+            tab_width: DEFAULT_TAB_WIDTH,
+            tab_max_width: DEFAULT_TAB_MAX_WIDTH,
             tab_strip_place: TabStripPlace::default(),
             one_tab_per_folder: true,
             new_tab: NewTabAction::default(),
@@ -1328,6 +1352,7 @@ impl Default for Settings {
             swipe_nav: true,
             fast_recycle: true,
             fast_copy: true,
+            individual_conflicts: false,
             language: Language::default(),
             drag_default: crate::explorer::drop_policy::DragDefault::Explorer,
             confirm_recycle: false,

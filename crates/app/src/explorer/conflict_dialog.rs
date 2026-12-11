@@ -13,6 +13,8 @@
 //! keyboard as a click does: Enter on the press, Space on the release, as in the confirmation
 //! dialog. It opens with the keyboard on Continue, so a screen reader is in it at once (#795).
 
+mod individual;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
@@ -89,7 +91,7 @@ fn row_h() -> gpui::Pixels {
 }
 
 /// A button of the dialog, as the keyboard presses it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Press {
     /// One of the buttons above the list.
     All(Choice),
@@ -102,6 +104,7 @@ enum Press {
 /// The open dialog.
 struct Dialog {
     ask: Box<Ask>,
+    individual: Option<individual::Review>,
     /// One per conflict, in the list's order.
     choices: Vec<Choice>,
     /// The row the keys act on.
@@ -135,7 +138,7 @@ impl Dialog {
             .borrow()
             .iter()
             .find(|(_, focus)| focus.is_focused(window))
-            .map(|(press, _)| *press)
+            .map(|(press, _)| press.clone())
     }
 }
 
@@ -212,11 +215,13 @@ fn kind_of(conflict: &Conflict) -> FileKind {
     kind_for_extension(&ext)
 }
 
-fn choice_label(choice: Choice) -> String {
+fn choice_label(choice: &Choice) -> String {
     match choice {
         Choice::KeepBoth => t!("conflict.keep_both"),
         Choice::Replace => t!("conflict.replace"),
         Choice::Skip => t!("conflict.skip"),
+        Choice::RenameExisting => t!("conflict.rename_old"),
+        Choice::Named(_) => t!("conflict.rename_new"),
     }
     .into_owned()
 }
@@ -257,7 +262,13 @@ impl Explorer {
                 continue;
             }
             let (title, body) = question(&ask);
+            let individual = crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .individual_conflicts
+                .then(|| individual::Review::new(&ask, window, cx));
             let open = Dialog {
+                individual,
                 choices: vec![Choice::KeepBoth; ask.scan.conflicts.len()],
                 ask,
                 cursor: 0,
@@ -270,7 +281,11 @@ impl Explorer {
                 scrollbar: ScrollbarDrag::default(),
             };
             // The keyboard starts on Continue, the default button (#795).
-            window.focus(&open.key(Press::Go, cx), cx);
+            if open.individual.is_some() {
+                window.focus(&open.focus, cx);
+            } else {
+                window.focus(&open.key(Press::Go, cx), cx);
+            }
             asks.open = Some(open);
             cx.notify();
             break;
@@ -295,7 +310,7 @@ impl Explorer {
                 .conflicts
                 .iter()
                 .cloned()
-                .zip(choices.iter().copied());
+                .zip(choices.iter().cloned());
             crate::op_center::OpCenter::remember_answers(cx, &open.ask.progress, answers.collect());
         }
         // The job may have stopped meanwhile: then nobody waits for the answer.
@@ -325,7 +340,7 @@ impl Explorer {
         match press {
             Press::All(choice) => self.choose_all(choice, cx),
             Press::Row(ix, k) => {
-                if let Some(choice) = Choice::ALL.get(k).copied() {
+                if let Some(choice) = Choice::ALL.get(k).cloned() {
                     self.choose_conflict(ix, choice, cx);
                 }
             }
@@ -380,7 +395,7 @@ impl Explorer {
         };
         cx.stop_propagation();
         // Still on the button it went down on.
-        if open.keyboard_on(window) == Some(press) {
+        if open.keyboard_on(window) == Some(press.clone()) {
             self.conflict_press(press, window, cx);
         }
     }
@@ -440,9 +455,9 @@ impl Explorer {
             .scan
             .conflicts
             .get(ix)
-            .is_some_and(|c| c.allows(choice));
+            .is_some_and(|c| c.allows(&choice));
         if let (true, Some(slot)) = (allowed, open.choices.get_mut(ix)) {
-            *slot = choice;
+            *slot = choice.clone();
             open.cursor = ix;
             cx.notify();
         }
@@ -474,7 +489,7 @@ impl Explorer {
         };
         let allowed: Vec<Choice> = Choice::ALL
             .into_iter()
-            .filter(|c| conflict.allows(*c))
+            .filter(|c| conflict.allows(c))
             .collect();
         let Some(now) = allowed.iter().position(|c| c == current) else {
             return;
@@ -484,7 +499,7 @@ impl Explorer {
         } else {
             now.saturating_sub(1)
         };
-        if let Some(choice) = allowed.get(next).copied() {
+        if let Some(choice) = allowed.get(next).cloned() {
             self.choose_conflict(at, choice, cx);
         }
     }
@@ -496,8 +511,8 @@ impl Explorer {
             return;
         };
         for (slot, conflict) in open.choices.iter_mut().zip(&open.ask.scan.conflicts) {
-            if conflict.allows(choice) {
-                *slot = choice;
+            if conflict.allows(&choice) {
+                *slot = choice.clone();
             }
         }
         cx.notify();
@@ -514,7 +529,7 @@ impl Explorer {
                 .conflicts
                 .iter()
                 .zip(&open.choices)
-                .map(|(c, choice)| (c.rel.to_string(), c.replaceable, *choice))
+                .map(|(c, choice)| (c.rel.to_string(), c.replaceable, choice.clone()))
                 .collect(),
         )
     }
@@ -537,6 +552,9 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let open = self.confirm_dialog.conflicts.open.as_ref()?;
+        if let Some(review) = &open.individual {
+            return Some(self.render_individual(open, review, window, cx));
+        }
         let viewport = window.viewport_size();
         let margin = theme::s_24();
         let count = open.choices.len();
@@ -556,9 +574,9 @@ impl Explorer {
             let dialog = open.focus.clone();
             Button::new(id, label)
                 .key_stop()
-                .track_focus(&open.key(Press::All(choice), cx))
+                .track_focus(&open.key(Press::All(choice.clone()), cx))
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    this.choose_all(choice, cx);
+                    this.choose_all(choice.clone(), cx);
                     if !event.is_keyboard() {
                         dialog.focus(window, cx);
                     }
@@ -692,7 +710,7 @@ impl Explorer {
         range
             .filter_map(|ix| {
                 let conflict = open.ask.scan.conflicts.get(ix)?;
-                let choice = *open.choices.get(ix)?;
+                let choice = open.choices.get(ix)?.clone();
                 let at_cursor = open.cursor == ix;
                 // Marked only where the times shown differ: a few seconds apart reads as the same.
                 let newer = conflict.incoming_newer().filter(|_| {
@@ -732,7 +750,7 @@ impl Explorer {
                 let label = {
                     let name = conflict.rel.to_string();
                     let (incoming, existing) = (incoming.clone(), existing.clone());
-                    let choice = choice_label(choice);
+                    let choice = choice_label(&choice);
                     move || crate::a11y::item_label(&name, &[incoming, existing, choice])
                 };
                 let row = div()
@@ -793,8 +811,8 @@ impl Explorer {
             .items_center()
             .children(Choice::ALL.into_iter().enumerate().map(|(k, choice)| {
                 let active = choice == current;
-                let enabled = conflict.allows(choice);
-                let label = choice_label(choice);
+                let enabled = conflict.allows(&choice);
+                let label = choice_label(&choice);
                 let key = enabled.then(|| open.key(Press::Row(ix, k), cx));
                 div()
                     .id(("conflict-choice", ix * Choice::ALL.len() + k))
@@ -818,7 +836,7 @@ impl Explorer {
                         // dialog, so Enter then runs Continue.
                         d.cursor_pointer().on_click(cx.listener(
                             move |this, event: &ClickEvent, window, cx| {
-                                this.choose_conflict(ix, choice, cx);
+                                this.choose_conflict(ix, choice.clone(), cx);
                                 if !event.is_keyboard() {
                                     window.focus(&dialog, cx);
                                 }

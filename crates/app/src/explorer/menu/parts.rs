@@ -345,8 +345,7 @@ impl Explorer {
         cx.notify();
     }
 
-    /// A packaged app's command for the menu's items, read on its own (#809): kept until the
-    /// whole Windows menu is in, then put under "More options" unless that menu has it already.
+    /// A packaged app's command for the menu's items, read on its own (#809).
     /// Its rows run in its own menu, released with the others when the menu closes.
     fn handle_packaged(
         &mut self,
@@ -367,23 +366,41 @@ impl Explorer {
             self.services.shell.release_shell_menu(part.session);
             return;
         };
-        if part.entries.is_empty() {
+        let settings = SettingsStore::global(cx);
+        let rows = super::windows_menu::without_duplicates(
+            part.entries,
+            &menu.entries,
+            &settings.read(cx).settings.menu_hidden,
+        );
+        if rows.is_empty() {
             // Not shown for these items.
             self.services.shell.release_shell_menu(part.session);
             return;
         }
         log::info!("menu packaged command {clsid}: {} ms", took.as_millis());
-        let entries: Vec<MenuEntry> = part
-            .entries
+        let entries: Vec<MenuEntry> = rows
             .into_iter()
             .map(|e| MenuEntry::from_shell_in(e, &[], Some(part.session)))
             .collect();
         menu.parts.push((part.session, entries.clone()));
         menu.packaged.push((clsid, entries));
-        if menu.whole_request == Some(request) {
-            menu.add_packaged();
-            cx.notify();
+        menu.add_packaged();
+        let pinned = SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .menu_pinned
+            .clone();
+        menu.sync_pinned(&pinned);
+        if !menu.expanded
+            && menu.keyboard
+            && menu.open.len() == 1
+            && menu.open.first() == menu.shell_slot.as_ref()
+            && menu.highlighted.is_none()
+        {
+            menu.highlighted = menu.level(1).iter().position(MenuEntry::selectable);
         }
+        self.run_pending_pin(cx);
+        cx.notify();
     }
 
     /// The whole menu is in: learn, in the background, where each pinned command in it comes

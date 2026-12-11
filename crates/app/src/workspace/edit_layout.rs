@@ -116,7 +116,7 @@ impl Scene {
         let folder = matches!(item, Item::Paste | Item::NewFolder);
         let selection = matches!(
             item,
-            Item::Open | Item::Cut | Item::Copy | Item::CopyPath | Item::Rename | Item::Delete
+            Item::Open | Item::Cut | Item::Copy | Item::Rename | Item::Delete
         );
         let split = matches!(item, Item::Peer | Item::Sync | Item::Compare);
         match self {
@@ -695,9 +695,7 @@ fn over<E: Styled>(el: E, bounds: Bounds<Pixels>) -> E {
 /// locale key saying which.
 const fn context(item: Item) -> Option<&'static str> {
     Some(match item {
-        Item::Open | Item::Cut | Item::Copy | Item::CopyPath | Item::Rename | Item::Delete => {
-            "layout.tag_selection"
-        }
+        Item::Open | Item::Cut | Item::Copy | Item::Rename | Item::Delete => "layout.tag_selection",
         Item::Peer | Item::Sync | Item::Compare => "layout.tag_split",
         Item::Paste => "layout.tag_paste",
         _ => return None,
@@ -2485,7 +2483,7 @@ mod tests {
                 .filter(|i| i.region() == Region::PaneActions)
                 .copied()
                 .collect::<Vec<_>>(),
-            [Item::Paste, Item::NewFolder]
+            [Item::Paste, Item::NewFolder, Item::CopyPath]
         );
         let selected = Arrangement::of(&s, Scene::Selected);
         assert_eq!(

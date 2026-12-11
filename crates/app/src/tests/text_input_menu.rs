@@ -635,7 +635,7 @@ fn a_tab_completed_path_can_be_undone(cx: &mut TestAppContext) {
     wait_until(cx, &view, "suggestions", |v| {
         v.suggestion_names() == ["Docs", "Downloads"]
     });
-    cx.simulate_keystrokes("down tab");
+    cx.simulate_keystrokes("down up tab");
     assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "C:/p/Docs/");
     cx.simulate_keystrokes("ctrl-z");
     assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), r"C:\p\do");

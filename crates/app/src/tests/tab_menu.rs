@@ -319,6 +319,46 @@ fn tab_width(cx: &mut VisualTestContext, ix: usize) -> gpui::Pixels {
         .width
 }
 
+#[gpui::test]
+fn horizontal_tab_widths_follow_the_setting_in_both_strips(cx: &mut TestAppContext) {
+    use crate::settings::{TabStripPlace, TabWidthMode};
+    let (_ws, cx) = window(
+        cx,
+        &[
+            r"C:\a",
+            r"C:\A folder with a much longer name than the limit",
+        ],
+    );
+    layout(cx, TabLayout::Horizontal);
+    for place in [TabStripPlace::OwnRow, TabStripPlace::TitleBar] {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(
+                    |st| {
+                        st.tab_strip_place = place;
+                        st.tab_width_mode = TabWidthMode::Uniform;
+                        st.tab_width = 128;
+                        st.tab_max_width = 180;
+                    },
+                    cx,
+                )
+            })
+        });
+        settle(cx);
+        let expected = crate::theme::scaled_px(128.);
+        assert_eq!(tab_width(cx, 0), expected);
+        assert_eq!(tab_width(cx, 1), expected);
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(|st| st.tab_width_mode = TabWidthMode::Automatic, cx)
+            })
+        });
+        settle(cx);
+        assert!(tab_width(cx, 0) < tab_width(cx, 1));
+        assert_eq!(tab_width(cx, 1), crate::theme::scaled_px(180.));
+    }
+}
+
 fn settle(cx: &mut VisualTestContext) {
     for _ in 0..3 {
         cx.update(|window, _| window.refresh());

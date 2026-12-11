@@ -923,9 +923,8 @@ fn item_menu_copies_to_the_other_pane_only_when_split(cx: &mut TestAppContext) {
     );
 }
 
-/// Unsplitting from the right side keeps the right side and closes the left one; splitting and
-/// unsplitting again and again leaves one tab (#796). Ctrl+Shift+T brings the closed side back
-/// as the tab before, in its on-screen order.
+/// Separating from the right side keeps both live views in their original order and focuses
+/// the right tab. Neither pane is added to the closed-tab history.
 #[gpui::test]
 fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -935,15 +934,12 @@ fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext)
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\l"));
     let (_, right) = split_to(&ws, cx, r"C:\r");
-    right.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
-    cx.run_until_parked();
+    side_menus::run_tab_menu(cx, 0, &t!("sidebar.unsplit"));
     ws.update(cx, |ws, cx| {
         assert_eq!(ws.pane_views().len(), 1);
-        assert_eq!(
-            tab_paths(ws, cx),
-            [Some(p(r"C:\r"))],
-            "the clicked side stays"
-        );
+        assert_eq!(ws.active_view(), &right);
+        assert_eq!(ws.tab_views().cloned().collect::<Vec<_>>(), [first, right]);
+        assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\l")), Some(p(r"C:\r"))]);
     });
     cx.simulate_keystrokes("ctrl-shift-t");
     cx.run_until_parked();
@@ -951,21 +947,8 @@ fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext)
         assert_eq!(
             tab_paths(ws, cx),
             [Some(p(r"C:\l")), Some(p(r"C:\r"))],
-            "the left side comes back before"
+            "there is no closed pane to reopen"
         );
-    });
-    // Split and unsplit over and over, from either side: the tabs stay as they are.
-    for _ in 0..3 {
-        let view = ws.update(cx, |ws, _| ws.active_view().clone());
-        view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
-        cx.run_until_parked();
-        let view = ws.update(cx, |ws, _| ws.active_view().clone());
-        view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
-        cx.run_until_parked();
-    }
-    ws.update(cx, |ws, cx| {
-        assert_eq!(ws.pane_views().len(), 1);
-        assert_eq!(tab_paths(ws, cx).len(), 2, "no tabs pile up");
     });
 }
 

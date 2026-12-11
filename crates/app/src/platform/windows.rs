@@ -977,6 +977,15 @@ impl Shell for WinShell {
         format_local_time(time).unwrap_or_default()
     }
 
+    fn format_time_seconds(&self, time: SystemTime) -> String {
+        local_time(time).map_or_else(String::new, |t| {
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+                t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+            )
+        })
+    }
+
     fn format_time_short(&self, time: SystemTime) -> String {
         let (Some(then), Some(now)) = (local_time(time), local_time(SystemTime::now())) else {
             return String::new();
@@ -1044,6 +1053,10 @@ impl Shell for WinShell {
         count_size(op, progress);
         let (result, undo) = fileops::perform_tracked(op, owner, progress);
         (result.map_err(ShellError::from), undo)
+    }
+
+    fn rename_without_replacing(&self, from: &Path, to: &Path) -> Result<(), ShellError> {
+        Ok(fileops::rename_without_replacing(from, to)?)
     }
 
     fn file_op_settled(

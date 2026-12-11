@@ -914,6 +914,7 @@ impl RemoteShell {
                     name
                 }
                 Landing::Free | Landing::Replaces => own,
+                Landing::RenameExisting { .. } => return Err(ShellError::Unsupported),
             };
             let target = item.folder.join(&name);
             let found = self.found_at(&target);
@@ -1055,6 +1056,9 @@ impl Shell for RemoteShell {
     fn format_time(&self, time: SystemTime) -> String {
         self.inner.format_time(time)
     }
+    fn format_time_seconds(&self, time: SystemTime) -> String {
+        self.inner.format_time_seconds(time)
+    }
     fn format_time_short(&self, time: SystemTime) -> String {
         self.inner.format_time_short(time)
     }
@@ -1087,6 +1091,13 @@ impl Shell for RemoteShell {
         }
         self.inner.file_op_tracked(op, owner, progress)
     }
+    fn rename_without_replacing(&self, from: &Path, to: &Path) -> Result<(), ShellError> {
+        if let Some(from) = remote(from) {
+            return Ok(self.remotes.rename(&from, &Self::need(to)?)?);
+        }
+        self.inner.rename_without_replacing(from, to)
+    }
+
     fn file_op_settled(
         &self,
         op: &SettledOp,

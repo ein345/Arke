@@ -208,7 +208,7 @@ impl Explorer {
         self.pane.split || self.measured.bar_width < compact_bar()
     }
 
-    /// With nothing selected, the pane row's end before the view buttons: paste and new folder.
+    /// With nothing selected, show Copy path and any available folder actions.
     /// The folder's item count is in the status row under the list (#528).
     pub(in crate::explorer) fn render_folder_actions(
         &self,
@@ -248,8 +248,7 @@ impl Explorer {
         }
     }
 
-    /// The pane bar's actions drawn now, before the user's arrangement leaves any out: the
-    /// selection's, or paste and new folder.
+    /// Actions available to the current folder or selection before applying the user's layout.
     pub(in crate::explorer) fn actions_present(&self) -> Vec<Item> {
         if !self.search.mode && !self.selection.is_empty() {
             let peer = self.peer_target().is_some();
@@ -258,17 +257,21 @@ impl Explorer {
                 .map(|act| act.item())
                 .collect();
             items.dedup();
+            items.push(Item::CopyPath);
             return items;
         }
         let (paste, new_folder) = self.folder_buttons();
-        [(paste, Item::Paste), (new_folder, Item::NewFolder)]
-            .into_iter()
-            .filter_map(|(drawn, item)| drawn.then_some(item))
-            .collect()
+        [
+            (paste, Item::Paste),
+            (new_folder, Item::NewFolder),
+            (true, Item::CopyPath),
+        ]
+        .into_iter()
+        .filter_map(|(drawn, item)| drawn.then_some(item))
+        .collect()
     }
 
-    /// The folder's info that never folds: the comparison's chip, paste and new folder (in the
-    /// order arranged, unless hidden), measured for the row (#474).
+    /// Measure the comparison chip and the visible folder actions in their arranged order (#474).
     fn render_folder_buttons(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let buttons = self
             .display
@@ -297,6 +300,10 @@ impl Explorer {
         if !self.display.bar.shows(item) {
             return None;
         }
+        if item == Item::CopyPath {
+            let button = self.selection_button(Act::CopyPath, cx)?;
+            return Some(self.bar_item(item, button, cx));
+        }
         if !matches!(item, Item::Paste | Item::NewFolder) {
             return None;
         }
@@ -308,6 +315,7 @@ impl Explorer {
                     "paste",
                     Icon::Paste,
                     t!("ctx.paste"),
+                    PasteFiles,
                     Tone::Normal,
                     compact,
                     cx.listener(|this, _: &ClickEvent, w, cx| {
@@ -324,6 +332,7 @@ impl Explorer {
                     "new-folder",
                     Icon::FolderPlus,
                     t!("ctx.new_folder"),
+                    NewFolder,
                     Tone::Normal,
                     compact,
                     cx.listener(|this, _: &ClickEvent, w, cx| {
@@ -478,7 +487,7 @@ impl Explorer {
                 "view-details",
                 Icon::ViewList,
                 self.view_mode == ViewMode::Details,
-                t!("ctx.view_details"),
+                crate::commands::action_tip(t!("menu.view_details").into(), &ViewDetails, cx),
                 cx.listener(|this, _: &ClickEvent, w, cx| {
                     this.view_details(&ViewDetails, w, cx);
                 }),
@@ -487,14 +496,14 @@ impl Explorer {
                 "view-icons",
                 Icon::ViewGrid,
                 self.view_mode == ViewMode::Icons,
-                self.icons.size.tooltip(),
+                self.icons.size.tooltip(cx),
                 cx.listener(|this, _: &ClickEvent, _, cx| this.show_icons(cx)),
             ))
             .child(segment(
                 "view-columns",
                 Icon::ViewColumns,
                 self.view_mode == ViewMode::Columns,
-                t!("ctx.view_columns"),
+                crate::commands::action_tip(t!("ctx.view_columns").into(), &ViewColumns, cx),
                 cx.listener(|this, _: &ClickEvent, w, cx| {
                     this.view_columns(&ViewColumns, w, cx);
                 }),
@@ -503,7 +512,11 @@ impl Explorer {
                 "view-photos",
                 Icon::ViewPhotos,
                 self.view_mode == ViewMode::Photos,
-                t!("ctx.view_photos"),
+                crate::commands::action_tip(
+                    t!("view.photos").into(),
+                    &super::super::ViewPhotos,
+                    cx,
+                ),
                 cx.listener(|this, _: &ClickEvent, w, cx| {
                     this.view_photos(&super::super::ViewPhotos, w, cx);
                 }),
@@ -531,14 +544,15 @@ impl Explorer {
         // regular buttons. Same folder: they'd copy items onto themselves, so they're left out and
         // the regular buttons come back. The ones the user hid aren't drawn at all.
         let order = self.selection_order();
-        if layout.folded() {
-            return self.render_folded_selection(cx);
-        }
         let shows = |act: Act| {
-            order
-                .iter()
-                .position(|a| *a == act)
-                .is_some_and(|ix| layout.shows(ix))
+            if act == Act::CopyPath {
+                self.display.bar.shows(Item::CopyPath)
+            } else {
+                order
+                    .iter()
+                    .position(|a| *a == act)
+                    .is_some_and(|ix| layout.shows(ix))
+            }
         };
         let actions = &self.display.bar.actions;
         // The divider that ends Copy to/Move to goes only between them and what follows.
@@ -548,13 +562,15 @@ impl Explorer {
             .skip(1)
             .filter_map(|item| Act::of(*item))
             .any(&shows)
-            || layout.more();
+            || layout.more()
+            || layout.folded();
         let mut row = div()
             .debug_selector(|| "selection-actions".to_owned())
             .relative()
             .child(self.info_probe())
             .flex()
             .min_w_0()
+            .when(layout.folded(), gpui::Styled::flex_none)
             .items_center()
             .gap(theme::s_4())
             .overflow_hidden();
@@ -578,7 +594,7 @@ impl Explorer {
         Self::bar_space(
             row
                 // The buttons that didn't fit, in the selection's menu.
-                .when(layout.more(), |d| d.child(more_button("sel-more", cx))),
+                .when(layout.more() || layout.folded(), |d| d.child(more_button("sel-more", cx))),
             cx,
         )
         .into_any_element()
@@ -594,7 +610,7 @@ impl Explorer {
             .collect()
     }
 
-    /// One of the selection's regular buttons: Open, Cut, Copy, Rename or Delete. Next to Copy
+    /// One of the regular buttons: Open, Cut, Copy, Copy path, Rename or Delete. Next to Copy
     /// to/Move to there are no Open, Cut, Copy and Rename buttons: Enter, Ctrl+X, Ctrl+C, F2 and
     /// the context menu still work.
     #[expect(
@@ -609,6 +625,7 @@ impl Explorer {
                 "sel-open",
                 Icon::ArrowRight,
                 t!("sel.open"),
+                OpenSelected,
                 Tone::Normal,
                 compact,
                 cx.listener(|this, _: &ClickEvent, w, cx| {
@@ -620,6 +637,7 @@ impl Explorer {
                 "sel-cut",
                 Icon::Cut,
                 t!("sel.cut"),
+                CutFiles,
                 Tone::Normal,
                 compact,
                 cx.listener(|this, _: &ClickEvent, w, cx| this.cut_files(&CutFiles, w, cx)),
@@ -629,6 +647,7 @@ impl Explorer {
                 "sel-copy",
                 Icon::Copy,
                 t!("sel.copy"),
+                CopyFiles,
                 Tone::Normal,
                 compact,
                 cx.listener(|this, _: &ClickEvent, w, cx| this.copy_files(&CopyFiles, w, cx)),
@@ -638,6 +657,7 @@ impl Explorer {
                 "sel-copy-path",
                 Icon::CopyPath,
                 t!("menu.copy_path"),
+                super::super::CopyAsPath,
                 Tone::Normal,
                 compact,
                 cx.listener(|this, _: &ClickEvent, w, cx| {
@@ -649,6 +669,7 @@ impl Explorer {
                 "sel-rename",
                 Icon::Rename,
                 t!("sel.rename"),
+                RenameFile,
                 Tone::Normal,
                 compact,
                 cx.listener(|this, _: &ClickEvent, w, cx| {
@@ -660,6 +681,7 @@ impl Explorer {
                 "sel-delete",
                 Icon::Trash,
                 t!("sel.delete"),
+                DeleteFiles,
                 Tone::Danger,
                 compact,
                 cx.listener(Self::delete_clicked),
@@ -718,6 +740,11 @@ impl Explorer {
                 .fold(px(0.), |sum, w| sum + w)
             });
         SelectionParts {
+            fixed: if self.display.bar.shows(Item::CopyPath) {
+                f32::from(icon_button + theme::s_4())
+            } else {
+                0.
+            },
             buttons,
             labels: f32::from(labels),
             more: f32::from(theme::h_ctl_sm()),
@@ -871,20 +898,6 @@ impl Explorer {
         self.row_fold.menu_from_more = false;
     }
 
-    /// The selection in a narrow pane: "⋯" alone, which opens the selection's context menu under
-    /// it: open, cut, copy, rename, delete, copy or move to the other side are all there.
-    fn render_folded_selection(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .debug_selector(|| "selection-actions".to_owned())
-            .relative()
-            .child(self.info_probe())
-            .flex()
-            .flex_none()
-            .items_center()
-            .child(more_button("sel-more", cx))
-            .into_any_element()
-    }
-
     /// The other pane's folder, when copying or moving there makes sense: split view with the other
     /// side somewhere else. Both sides on the same folder would copy items onto themselves.
     fn peer_target(&self) -> Option<&Path> {
@@ -915,7 +928,7 @@ impl Explorer {
                         "sel-copy-peer",
                         Icon::Copy,
                         t!("sel.copy_to", name = name),
-                        "Alt+C",
+                        crate::commands::action_shortcut(&super::super::CopyToPeer, cx),
                         labels,
                         cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.transfer_to_peer(false, cx);
@@ -927,7 +940,7 @@ impl Explorer {
                         "sel-move-peer",
                         Icon::Cut,
                         t!("sel.move_to", name = name),
-                        "Alt+M",
+                        crate::commands::action_shortcut(&super::super::MoveToPeer, cx),
                         labels,
                         cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.transfer_to_peer(true, cx);
@@ -1098,16 +1111,9 @@ impl Act {
 /// Rename; Move to goes before Copy to, as Cut goes before Copy.
 const fn hide_order(peer: bool, count: usize) -> &'static [Act] {
     match (peer, count) {
-        (true, _) => &[Act::CopyPath, Act::MoveToPeer, Act::CopyToPeer, Act::Delete],
-        (false, 1) => &[
-            Act::Open,
-            Act::Rename,
-            Act::CopyPath,
-            Act::Cut,
-            Act::Copy,
-            Act::Delete,
-        ],
-        (false, _) => &[Act::Open, Act::CopyPath, Act::Cut, Act::Copy, Act::Delete],
+        (true, _) => &[Act::MoveToPeer, Act::CopyToPeer, Act::Delete],
+        (false, 1) => &[Act::Open, Act::Rename, Act::Cut, Act::Copy, Act::Delete],
+        (false, _) => &[Act::Open, Act::Cut, Act::Copy, Act::Delete],
     }
 }
 
@@ -1170,6 +1176,7 @@ fn action_button(
     id: &'static str,
     icon: Icon,
     label: impl std::fmt::Display,
+    action: impl gpui::Action,
     tone: Tone,
     compact: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -1185,9 +1192,8 @@ fn action_button(
             .quiet()
             .danger(danger)
             .into_div()
-            .tooltip_below(label)
     } else {
-        Button::new(id, label)
+        Button::new(id, label.clone())
             .icon(icon)
             .variant(if danger {
                 ButtonVariant::QuietDanger
@@ -1196,7 +1202,9 @@ fn action_button(
             })
             .into_div()
     };
-    button.toolbar_button(id, on_click)
+    button
+        .tooltip_below_for_action(label, action)
+        .toolbar_button(id, on_click)
 }
 
 /// Toggle the side preview pane (setting shared by all tabs).
@@ -1243,7 +1251,7 @@ fn peer_button(
     id: &'static str,
     icon: Icon,
     label: impl std::fmt::Display,
-    key: &'static str,
+    key: Option<String>,
     show_label: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -1275,8 +1283,10 @@ fn peer_button(
             d.child(div().min_w_0().truncate().child(label.to_string()))
         })
         .a11y_lazy(gpui::Role::Button, || label.to_string())
-        .aria_keyshortcuts(key)
-        .tooltip_below(format!("{label} ({key})"))
+        .map(|d| match key {
+            Some(key) => d.tooltip_below(format!("{label} ({key})")).aria_keyshortcuts(key),
+            None => d.tooltip_below(label.to_string()),
+        })
         .toolbar_button(id, on_click)
 }
 

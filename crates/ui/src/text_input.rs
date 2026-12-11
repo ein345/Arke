@@ -170,6 +170,8 @@ pub struct TextInput {
     /// What the newest Undo step is made of and where the caret sits after it, so the next
     /// character typed (or erased) there joins the same step.
     step: Option<(Step, usize)>,
+    /// Equivalent delimiters and their displayed spelling when a preview is accepted.
+    completion_separators: Option<(&'static [&'static str], &'static str)>,
     /// The edit under way is Backspace or Delete at the caret (set just before it).
     erasing: Option<Step>,
     /// Edit menu, while open.
@@ -188,8 +190,12 @@ const UNDO_LIMIT: usize = 100;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     Typing,
+    /// An automatic suffix, still selected after typing at its start.
+    SuggestedSuffix,
     Backspace,
     Delete,
+    Completion,
+    AcceptedCompletion,
 }
 
 /// The edit menu opened by right-click, Shift+F10 or the menu key.
@@ -290,11 +296,28 @@ impl TextInput {
             key_stop: false,
             undo: Vec::new(),
             step: None,
+            completion_separators: None,
             erasing: None,
             menu: None,
             activation: None,
             max_len: None,
         }
+    }
+
+    /// Accept an inline completion when one of these delimiters is typed and show `separator`.
+    #[must_use]
+    pub fn with_completion_separators(
+        mut self,
+        keys: &'static [&'static str],
+        separator: &'static str,
+    ) -> Self {
+        self.completion_separators = Some((keys, separator));
+        self
+    }
+
+    /// Whether the last edit accepted the displayed completion with a delimiter.
+    pub fn accepted_completion(&self) -> bool {
+        matches!(self.step, Some((Step::AcceptedCompletion, _)))
     }
 
     /// Caps what typing and pasting can make the text: at most `units` UTF-16 units. Text set
@@ -345,6 +368,18 @@ impl TextInput {
         &self.content
     }
 
+    /// Whether the last edit inserted committed text at the end of the field.
+    pub fn typed_at_end(&self) -> bool {
+        matches!(self.step, Some((Step::Typing, at)) if at == self.content.len())
+            && self.selected_range.is_empty()
+            && self.marked_range.is_none()
+    }
+
+    /// Whether the input method still owns part of the text.
+    pub const fn is_composing(&self) -> bool {
+        self.marked_range.is_some()
+    }
+
     /// Whether the right-click edit menu is open.
     pub const fn menu_open(&self) -> bool {
         self.menu.is_some()
@@ -361,15 +396,11 @@ impl TextInput {
 
     /// Replaces the text and puts the caret at its end. Reports no [`InputEvent::Changed`].
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.content = text.into();
-        self.selected_range = self.content.len()..self.content.len();
-        self.selection_reversed = false;
-        self.marked_range = None;
         // Setting the text from outside starts over: Undo only covers what was typed since.
         self.undo.clear();
-        self.step = None;
-        self.menu = None;
-        cx.notify();
+        let text = text.into();
+        let end = text.len();
+        self.set_replacement(text, end..end, cx);
     }
 
     /// Replaces the whole text on the user's behalf (Tab completing a typed path, a search filter
@@ -384,8 +415,85 @@ impl TextInput {
             return;
         }
         self.push_undo();
+        let end = text.len();
+        self.set_replacement(text, end..end, cx);
+    }
+
+    /// Shows a completion without emitting `Changed`. Cycling the selected suffix is one undo step.
+    pub fn complete_text(
+        &mut self,
+        text: String,
+        suffix_start: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(
+            self.step,
+            Some((Step::Completion | Step::AcceptedCompletion, _))
+        ) {
+            self.push_undo();
+        }
+        self.show_completion(text, suffix_start, window, cx);
+    }
+
+    /// A preview retains the original draft for the next keystroke, even if displaying a match
+    /// expanded a relative path or replaced the whole leaf for a substring match.
+    pub fn preview_completion(
+        &mut self,
+        text: String,
+        suffix_start: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.complete_text(text, suffix_start, window, cx);
+        self.step = Some((Step::Completion, self.selected_range.start));
+    }
+
+    fn is_preview_range(&self, range: &Range<usize>) -> bool {
+        matches!(self.step, Some((Step::Completion, start)) if *range == (start..self.content.len()))
+            && self.selected_range == *range
+    }
+
+    fn restore_completion_draft(&mut self, range: Range<usize>) -> Range<usize> {
+        if self.is_preview_range(&range)
+            && let Some((text, selection)) = self.undo.pop()
+        {
+            self.content = text;
+            self.selected_range = selection.clone();
+            self.step = Some((Step::Typing, selection.end));
+            return selection;
+        }
+        range
+    }
+
+    /// Adds a suggested suffix to the current typing step. Typing over it continues that step.
+    pub fn suggest_suffix(&mut self, suffix: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let start = self.content.len();
+        self.show_completion(format!("{}{suffix}", self.content), start, window, cx);
+        self.step = Some((Step::SuggestedSuffix, start));
+    }
+
+    fn show_completion(
+        &mut self,
+        text: String,
+        start: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = text.floor_char_boundary(start)..text.len();
+        self.set_replacement(text.into(), selection, cx);
+        window.notify_text_input_changed(&self.focus_handle);
+        window.notify_text_selection_changed(&self.focus_handle);
+    }
+
+    fn set_replacement(
+        &mut self,
+        text: SharedString,
+        selection: Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
         self.content = text;
-        self.selected_range = self.content.len()..self.content.len();
+        self.selected_range = selection;
         self.selection_reversed = false;
         self.marked_range = None;
         self.step = None;
@@ -644,6 +752,9 @@ impl TextInput {
             || match (erasing, self.step) {
                 (None, Some((Step::Typing, at))) => {
                     range.is_empty() && !new_text.is_empty() && at == range.start
+                }
+                (None, Some((Step::SuggestedSuffix, at))) => {
+                    range.start == at && range.end == self.content.len() && !new_text.is_empty()
                 }
                 (Some(Step::Backspace), Some((Step::Backspace, at))) => at == range.end,
                 (Some(Step::Delete), Some((Step::Delete, at))) => at == range.start,
@@ -1069,6 +1180,29 @@ impl EntityInputHandler for TextInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
+        let preview = self.is_preview_range(&range);
+        // A drive suffix already ends in the separator. Typing it accepts the whole suffix.
+        let drive_suffix = matches!(self.step, Some((Step::SuggestedSuffix, at))
+            if range == (at..self.content.len()) && self.content[range.clone()].chars().count() > 1);
+        if (preview || drive_suffix)
+            && let Some((keys, separator)) = self.completion_separators
+            && keys.contains(&new_text)
+        {
+            let mut text = self.content.to_string();
+            if !text.ends_with(separator) {
+                text.push_str(separator);
+            }
+            let end = text.len();
+            self.show_completion(text, end, window, cx);
+            self.step = Some((Step::AcceptedCompletion, end));
+            cx.emit(InputEvent::Changed);
+            return;
+        }
+        if preview && new_text.is_empty() && !range.is_empty() {
+            self.undo(&Undo, window, cx);
+            return;
+        }
+        let range = self.restore_completion_draft(range);
         // Past the cap, only what fits goes in (a finished IME composition too).
         let new_text = match self.max_len {
             Some(max) => {
@@ -1118,6 +1252,7 @@ impl EntityInputHandler for TextInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
+        let range = self.restore_completion_draft(range);
 
         self.remember(&range, new_text, None);
         self.erasing = None;

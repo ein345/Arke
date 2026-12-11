@@ -94,34 +94,40 @@ mod imp {
     }
 
     fn key_in(locale: PCWSTR, name: &str) -> Option<std::sync::Arc<[u8]>> {
-        let wide: Vec<u16> = name.encode_utf16().collect();
-        if wide.is_empty() {
+        if name.is_empty() {
             return Some(std::sync::Arc::from(&[][..]));
         }
-        // With LCMAP_SORTKEY the destination is bytes and its size is counted in bytes. A null
-        // locale name is the user's locale (LOCALE_NAME_USER_DEFAULT).
-        // SAFETY: size query only; no buffer.
-        let need = unsafe { LCMapStringEx(locale, FLAGS, &wide, None, None, None, LPARAM(0)) };
-        let need = usize::try_from(need).ok().filter(|&n| n > 0)?;
-        // The wrapper passes the slice's length as the size, which the call reads as bytes: `need`
-        // units are twice the room it is told about.
-        let mut buf = vec![0u16; need];
-        // SAFETY: the call writes at most `need` bytes into `buf`, which holds twice that.
-        let got = unsafe {
-            LCMapStringEx(
-                locale,
-                FLAGS,
-                &wide,
-                Some(&mut buf[..]),
-                None,
-                None,
-                LPARAM(0),
-            )
+        let mut short_name = [0u16; 64];
+        let long_name;
+        let wide: &[u16] = if name.len() <= short_name.len() {
+            // UTF-16 needs at most one unit per UTF-8 byte.
+            let mut len = 0;
+            for unit in name.encode_utf16() {
+                short_name[len] = unit;
+                len += 1;
+            }
+            &short_name[..len]
+        } else {
+            long_name = name.encode_utf16().collect::<Vec<_>>();
+            &long_name
         };
+        // Most names fit on the first call. Only larger keys need a size query and a heap buffer.
+        if let Some(key) = write_key(locale, wide, &mut [0u16; 128]) {
+            return Some(key.into());
+        }
+        // SAFETY: size query only; no destination buffer.
+        let need = unsafe { LCMapStringEx(locale, FLAGS, wide, None, None, None, LPARAM(0)) };
+        let need = usize::try_from(need).ok().filter(|&n| n > 0)?;
+        write_key(locale, wide, &mut vec![0u16; need]).map(Into::into)
+    }
+
+    fn write_key<'a>(locale: PCWSTR, wide: &[u16], buf: &'a mut [u16]) -> Option<&'a [u8]> {
+        // SAFETY: the wrapper passes buf.len() for capacity. LCMAP_SORTKEY counts that in bytes,
+        // so the slice has room for every byte the call can write.
+        let got = unsafe { LCMapStringEx(locale, FLAGS, wide, Some(buf), None, None, LPARAM(0)) };
         let got = usize::try_from(got).ok().filter(|&n| n > 0)?;
-        // SAFETY: the call wrote `got` bytes at the start of `buf`.
-        let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), got) };
-        Some(std::sync::Arc::from(bytes))
+        // SAFETY: the successful call wrote `got` bytes starting at buf, valid for this borrow.
+        Some(unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), got) })
     }
 }
 
@@ -205,6 +211,48 @@ mod tests {
         });
         assert!(available());
         assert_eq!(sorted(&names), expected);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn inline_and_long_sort_keys_match_windows() {
+        use windows::Win32::Foundation::LPARAM;
+        use windows::Win32::Globalization::{
+            LCMAP_SORTKEY, LCMapStringEx, NORM_IGNORECASE, SORT_DIGITSASNUMBERS,
+        };
+        use windows::core::PCWSTR;
+
+        let locale = crate::wide("zh-CN");
+        let flags = LCMAP_SORTKEY | NORM_IGNORECASE.0 | SORT_DIGITSASNUMBERS.0;
+        for name in [
+            "项目🥭12.txt".to_owned(),
+            "x".repeat(64),
+            "x".repeat(65),
+            "設計図９🥭".repeat(40),
+        ] {
+            let wide: Vec<_> = name.encode_utf16().collect();
+            let mut reference = [0u16; 4096];
+            // SAFETY: the locale is NUL-terminated; both slices live through the call, and the
+            // destination has room for twice the byte capacity passed by the wrapper.
+            let written = unsafe {
+                LCMapStringEx(
+                    PCWSTR(locale.as_ptr()),
+                    flags,
+                    &wide,
+                    Some(&mut reference),
+                    None,
+                    None,
+                    LPARAM(0),
+                )
+            };
+            assert!(written > 0);
+            let bytes = reference
+                .iter()
+                .flat_map(|u| u.to_ne_bytes())
+                .take(written as usize)
+                .collect::<Vec<_>>();
+            assert_eq!(key_for("zh-CN", &name).as_deref(), Some(bytes.as_slice()));
+        }
     }
 
     #[test]

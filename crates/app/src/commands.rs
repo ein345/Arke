@@ -526,7 +526,10 @@ fn display_with(chord: &str, map: impl FnOnce(Keystroke) -> KeybindingKeystroke)
         return chord.to_owned();
     };
     // The layout turns `ctrl-_` into Ctrl+Shift with the key `-`, the way the keymap matches it.
-    let key = map(key);
+    display_binding(&map(key))
+}
+
+fn display_binding(key: &KeybindingKeystroke) -> String {
     let mut out = String::new();
     let m = *key.modifiers();
     for (on, name) in [
@@ -545,6 +548,32 @@ fn display_with(chord: &str, map: impl FnOnce(Keystroke) -> KeybindingKeystroke)
         out.push_str(chars.as_str());
     }
     out
+}
+
+/// The primary shortcut currently bound to an action, formatted like the shortcut settings.
+pub(crate) fn action_shortcut(action: &dyn Action, cx: &App) -> Option<String> {
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    let binding = keymap.bindings_for_action(action).next()?;
+    Some(
+        binding
+            .keystrokes()
+            .iter()
+            .map(display_binding)
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+pub(crate) fn action_tip(
+    label: gpui::SharedString,
+    action: &dyn Action,
+    cx: &App,
+) -> gpui::SharedString {
+    match action_shortcut(action, cx) {
+        Some(key) => format!("{label} ({key})").into(),
+        None => label,
+    }
 }
 
 /// A key written the one way every key is stored in (modifier order, spelling), or `None` when it

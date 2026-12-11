@@ -261,7 +261,7 @@ impl Explorer {
         self.sync_link_targets();
         self.sync_dimensions(cx);
         self.sync_folder_sizes(cx);
-        self.sync_status_total();
+        self.sync_status_total(cx);
         self.sync_cloud_states(window, cx);
     }
 }

@@ -66,6 +66,35 @@ fn labels_at(view: &Entity<Explorer>, cx: &mut VisualTestContext, level: usize) 
     })
 }
 
+#[gpui::test]
+fn folder_menu_switches_hide_only_the_chosen_commands(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![dir("docs")]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    change(cx, |s| s.global_search = true);
+    let rows = [
+        ("new_tab", t!("menu.open_in_new_tab").into_owned()),
+        ("new", format!("{} ›", t!("menu.new"))),
+        ("search_index", t!("sidebar.unsearch_network").into_owned()),
+        ("open_split", t!("menu.open_in_split").into_owned()),
+    ];
+    for (hidden, _) in &rows {
+        let hidden = *hidden;
+        change(cx, move |s| s.menu_hidden = vec![hidden.into()]);
+        right_click(&view, cx, Some(0));
+        let labels = menu_labels(&view, cx).unwrap();
+        for (key, label) in &rows {
+            assert_eq!(
+                labels.contains(label),
+                *key != hidden,
+                "{hidden}: {labels:?}"
+            );
+        }
+        cx.simulate_keystrokes("escape");
+    }
+}
+
 /// The dropdown updates the preview and the actual context menu with the same row height.
 #[gpui::test]
 fn menu_density_changes_the_preview_and_popup(cx: &mut TestAppContext) {

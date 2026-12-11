@@ -489,6 +489,12 @@ fn the_path_bar_folder_menu_opens_under_the_bar_or_above_it(cx: &mut TestAppCont
     );
     assert_eq!(at, Some(0), "the keyboard row starts on the current folder");
     assert!(!lit, "but is not lit when opened with the mouse");
+    let mut menu = VisualTestContext::from_window(popups(cx).pop().unwrap(), &cx.cx);
+    assert!(menu.debug_bounds("path-popup-list").is_some());
+    assert!(
+        menu.debug_bounds("path-level-guide-1").is_none(),
+        "sibling folders share a level"
+    );
     cx.simulate_keystrokes("down");
     let (_, at, lit) = view.update(cx, |v, _| v.path_popup_for_test()).unwrap();
     assert_eq!(
@@ -509,6 +515,51 @@ fn the_path_bar_folder_menu_opens_under_the_bar_or_above_it(cx: &mut TestAppCont
         bar.top - gap,
         "above the bar: {bar:?} {placed:?}"
     );
+}
+
+#[gpui::test]
+fn the_path_bar_indents_hidden_ancestors_and_opens_the_clicked_level(cx: &mut TestAppContext) {
+    let deep = r"C:\project-archives\construction-projects\configuration-files\building-components\floor-plans\current";
+    let fs = FakeFs::new();
+    fs.insert_many(deep, 1);
+    let (workspace, cx) = setup_workspace_with(cx, fs, Arc::default(), deep);
+    let view = workspace.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(deep));
+    cx.simulate_resize(size(px(960.), px(650.)));
+    for _ in 0..4 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    click_drawn(cx, "crumb-more");
+    wait_until(cx, &view, "ancestor menu placed", |v| {
+        v.path_popup_for_test().is_some_and(|(at, ..)| at.is_some())
+    });
+    let rows = view.update(cx, |v, _| v.path_popup_rows_for_test().unwrap());
+    let chain = arke_core::path::breadcrumbs(Path::new(deep));
+    let start = chain
+        .iter()
+        .position(|(name, _)| name == &rows[0].0)
+        .unwrap();
+    assert!(rows.len() >= 3);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row.0, chain[start + i].0);
+    }
+    let popup = popups(cx).pop().unwrap();
+    let mut menu = VisualTestContext::from_window(popup, &cx.cx);
+    menu.run_until_parked();
+    assert!(menu.debug_bounds("path-level-guide-0").is_none());
+    let first = menu.debug_bounds("path-level-guide-1").unwrap();
+    let second = menu.debug_bounds("path-level-guide-2").unwrap();
+    assert!(second.left() > first.left() && second.top() > first.top());
+    menu.simulate_click(second.center(), Modifiers::none());
+    let target = &chain[start + 2].1;
+    wait_until(
+        cx,
+        &view,
+        "clicked ancestor",
+        loaded(target.to_str().unwrap()),
+    );
+    assert!(popups(cx).is_empty());
 }
 
 /// A filter's menu opened with the mouse lights no row until an arrow key is used; opened with

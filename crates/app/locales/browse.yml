@@ -1696,28 +1696,6 @@ info.size_total:
   ru: "С вложенными папками: %{size}"
   fr: "%{size} avec les sous-dossiers"
   ko: "하위 폴더 포함 %{size}"
-info.size_show:
-  en: Show the folder's size
-  zh-TW: 顯示資料夾大小
-  zh-CN: 显示文件夹大小
-  de: Ordnergröße anzeigen
-  es: Mostrar el tamaño de la carpeta
-  pt-BR: Mostrar o tamanho da pasta
-  ja: フォルダーのサイズを表示
-  ru: "Показать размер папки"
-  fr: "Afficher la taille du dossier"
-  ko: "폴더 크기 표시"
-info.size_hide:
-  en: Hide the folder's size
-  zh-TW: 隱藏資料夾大小
-  zh-CN: 隐藏文件夹大小
-  de: Ordnergröße ausblenden
-  es: Ocultar el tamaño de la carpeta
-  pt-BR: Ocultar o tamanho da pasta
-  ja: フォルダーのサイズを非表示
-  ru: "Скрыть размер папки"
-  fr: "Masquer la taille du dossier"
-  ko: "폴더 크기 숨기기"
 info.loading:
   en: Loading…
   zh-TW: 載入中…

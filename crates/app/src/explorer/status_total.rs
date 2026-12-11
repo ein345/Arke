@@ -1,51 +1,54 @@
 //! The current folder's size in the status row (#775).
 //!
-//! It is not shown until asked for: a click on the item count in the status row shows it, another
-//! click hides it, and the count's tooltip says so. No setting, and nothing is added to listing
-//! a folder: the sum over the listing runs on the click, and the part with the subfolders is
-//! worked out in the background like the preview pane's folder size (`preview/folder_total.rs`),
-//! by the list's own walk (`sizes.rs`), whatever the "Calculate folder sizes" setting says.
+//! The status row shows sizes as soon as a listing finishes. The direct files come from the
+//! listing. The background walk applies the listing's hidden-item rules at every depth.
 //!
 //! - The files directly in the folder come first, from the listing ("12 KB in files").
 //! - With subfolders, "Calculating…" follows, then the total with everything below ("3.4 GB with
 //!   subfolders"). A folder with none has no second number.
 //! - Leaving the folder, or searching, hides it again, and stops the walk.
 
-use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use arke_core::EntryKind;
 use arke_core::format::format_size;
-use gpui::Context;
+use arke_core::{Entry, EntryKind};
+use gpui::{Context, Task};
 use rust_i18n::t;
 
 use super::sizes::{Total, TotalWalk};
 use super::{AppEvent, Explorer};
 
-/// The folder's size, once asked for in the status row.
+/// The size displayed for the current listing.
 #[derive(Default)]
 pub(super) struct StatusTotal {
     shown: Option<Shown>,
-    /// Counts the asks, so a walk's late result of an earlier one is left out.
+    /// A late result from a previous listing must not update the current row.
     requests: u64,
+}
+
+impl StatusTotal {
+    /// Drop the previous walk on content changes. Sorting the same entries needs no new walk.
+    pub(super) fn invalidate(&mut self) {
+        self.shown = None;
+    }
 }
 
 /// What the row says of the folder.
 struct Shown {
-    /// The folder it was asked in.
-    dir: PathBuf,
     request: u64,
     /// Size of the files directly in the folder, from its listing.
     files: u64,
     /// The folder has subfolders, so there is more than `files` to wait for.
     has_folders: bool,
     total: Total,
-    /// Stops the walk when dropped.
-    walk: Option<TotalWalk>,
+    /// Dropping the task cancels a scheduled walk or drops the walk it owns.
+    walk: Option<Task<TotalWalk>>,
 }
 
 impl Explorer {
-    /// Whether a click on the item count shows the folder's size: in a folder that is listed.
+    /// Whether the status row is showing a completed directory listing.
     pub(super) fn status_total_available(&self) -> bool {
         !self.search.mode
             && !self.show_loading
@@ -53,23 +56,18 @@ impl Explorer {
             && self.model.as_ref().is_some_and(|m| m.complete)
     }
 
-    /// Whether the status row shows the folder's size now.
-    pub(super) fn status_total_shown(&self) -> bool {
-        self.status_total.shown.is_some()
-    }
-
-    /// A click on the item count: shows the folder's size, or hides it when it is shown.
-    pub(super) fn toggle_status_total(&mut self, cx: &mut Context<Self>) {
-        if self.status_total.shown.take().is_some() {
-            cx.notify();
-            return;
-        }
-        if !self.status_total_available() {
+    /// Start once per completed listing. Dropping a previous walk stops work for the old folder.
+    pub(super) fn sync_status_total(&mut self, cx: &mut Context<Self>) {
+        if !self.display.status_chip || !self.status_total_available() {
+            self.status_total.shown = None;
             return;
         }
         let Some(model) = self.model.as_ref() else {
             return;
         };
+        if self.status_total.shown.is_some() {
+            return;
+        }
         let files: u64 = model
             .entries
             .iter()
@@ -77,32 +75,47 @@ impl Explorer {
             .map(|e| e.size)
             .sum();
         let has_folders = model.entries.iter().any(|e| e.kind == EntryKind::Dir);
-        let dir = model.path.clone();
         self.status_total.requests += 1;
         let request = self.status_total.requests;
         let (total, walk) = if has_folders {
+            let dir = model.path.clone();
+            let entries = Arc::clone(&model.entries);
+            let services = self.services.clone();
+            let show_hidden = self.display.show_hidden;
             let tx = self.events_tx.clone();
-            let walk = TotalWalk::start(
-                dir.clone(),
-                Arc::clone(&self.services.fs),
-                cx,
-                move |bytes| {
-                    let _ = tx.send(AppEvent::StatusFolderTotal { request, bytes });
-                },
-            );
+            // A pane the user is passing through shouldn't start scanning an entire drive.
+            let walk = cx.spawn(async move |_, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(350))
+                    .await;
+                cx.update(|cx| {
+                    TotalWalk::for_status(
+                        cx,
+                        move |cancel| {
+                            if arke_core::remote::is_remote(&dir)
+                                || !services.shell.is_local_disk(&dir)
+                            {
+                                return None;
+                            }
+                            visible_total(&*services.fs, &dir, &entries, files, show_hidden, cancel)
+                        },
+                        move |bytes| {
+                            let _ = tx.send(AppEvent::StatusFolderTotal { request, bytes });
+                        },
+                    )
+                })
+            });
             (Total::Calculating, Some(walk))
         } else {
             (Total::Known(files), None)
         };
         self.status_total.shown = Some(Shown {
-            dir,
             request,
             files,
             has_folders,
             total,
             walk,
         });
-        cx.notify();
     }
 
     /// The walk finished (`None`: the folder couldn't be read).
@@ -124,19 +137,6 @@ impl Explorer {
         }
     }
 
-    /// Before each render: leaving the folder, or searching, takes the size off the row.
-    pub(super) fn sync_status_total(&mut self) {
-        let here = self.model.as_ref().map(|m| m.path.as_path());
-        if self
-            .status_total
-            .shown
-            .as_ref()
-            .is_some_and(|s| self.search.mode || Some(s.dir.as_path()) != here)
-        {
-            self.status_total.shown = None;
-        }
-    }
-
     /// What the row adds after the item count while the size is shown.
     pub(super) fn status_total_parts(&self) -> Vec<String> {
         let Some(shown) = self.status_total.shown.as_ref() else {
@@ -154,4 +154,43 @@ impl Explorer {
         }
         parts
     }
+}
+
+/// The root listing is already filtered. Only descend into visible directories, skipping links
+/// just like the regular folder-size walk. An unreadable subfolder contributes no bytes.
+fn visible_total(
+    fs: &dyn arke_core::fs::Fs,
+    root: &std::path::Path,
+    entries: &[Entry],
+    mut bytes: u64,
+    show_hidden: bool,
+    cancel: &AtomicBool,
+) -> Option<u64> {
+    let mut dirs: Vec<_> = entries
+        .iter()
+        .filter(|e| e.kind == EntryKind::Dir)
+        .map(|e| root.join(&*e.name))
+        .collect();
+    while let Some(dir) = dirs.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let Ok(children) = fs.read_dir(&dir) else {
+            continue;
+        };
+        for child in children.flatten() {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            if child.concealed(show_hidden) {
+                continue;
+            }
+            match child.kind {
+                EntryKind::File => bytes += child.size,
+                EntryKind::Dir => dirs.push(dir.join(&*child.name)),
+                EntryKind::Link { .. } => {}
+            }
+        }
+    }
+    Some(bytes)
 }

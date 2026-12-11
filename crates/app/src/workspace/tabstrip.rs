@@ -223,6 +223,46 @@ fn hovered_tab(scroll: &ScrollHandle, window: &Window, cx: &App) -> Option<usize
 }
 
 impl Workspace {
+    /// Preferred strip width, using the very same titles that the sidebar draws (including
+    /// pages and named pins). Size for the close button even while hidden so hover stays still.
+    pub(super) fn tab_width(
+        &self,
+        ix: usize,
+        mode: crate::settings::TabWidthMode,
+        configured: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> Pixels {
+        use crate::settings::TabWidthMode;
+        let row = &self.sidebar.read(cx).props.tabs.rows[ix];
+        match mode {
+            TabWidthMode::Default if row.pinned => theme::scaled_px(PINNED_TAB_W),
+            TabWidthMode::Default => self.unpinned_tab_width(),
+            TabWidthMode::Uniform => configured,
+            TabWidthMode::Automatic => {
+                let size = if row.pinned {
+                    theme::fs_13()
+                } else {
+                    theme::fs_14()
+                };
+                let title = row
+                    .titles
+                    .iter()
+                    .map(|t| crate::explorer::text_width(window, t, size, gpui::FontWeight::NORMAL))
+                    .fold(Pixels::ZERO, Pixels::max);
+                let content = if row.is_split() {
+                    // Equal flex halves, each with its own icon, gap and padding.
+                    (title + theme::icon() + theme::s_6() * 3.) * 2.
+                        + theme::s_4() * 2.
+                        + theme::s_6()
+                } else {
+                    title + theme::icon() + theme::s_8() * 2. + theme::s_6()
+                };
+                (content + close_room()).min(configured)
+            }
+        }
+    }
+
     /// A press on the scroll button at one end of the strip.
     fn scroll_strip(&mut self, forward: bool, cx: &mut Context<Self>) {
         let scroll = &self.strip.scroll;

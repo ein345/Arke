@@ -27,6 +27,144 @@ fn asking(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> bool {
     view.update(cx, |v, _| v.conflict_rows().is_some())
 }
 
+#[gpui::test]
+fn individual_conflicts_apply_rules_only_to_matching_remaining_files(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let files = ["same", "older", "newer", "same2"];
+    fs.insert_dir(
+        r"C:\src",
+        vec![
+            dated("same", 1, 100),
+            dated("older", 1, 90),
+            dated("newer", 2, 120),
+            dated("same2", 1, 100),
+        ],
+    );
+    fs.insert_dir(r"C:\dst", files.map(|n| dated(n, 1, 100)).to_vec());
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\src");
+    wait_until(cx, &view, "load", loaded(r"C:\src"));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|s| s.individual_conflicts = true, cx))
+    });
+    view.update(cx, |v, cx| {
+        v.run_transfer(
+            files.map(|n| Path::new(r"C:\src").join(n)).to_vec(),
+            PathBuf::from(r"C:\dst"),
+            false,
+            cx,
+        )
+    });
+    wait_until(cx, &view, "individual review", |v| {
+        v.conflict_rows().is_some()
+    });
+    click_drawn(cx, "review-skip-menu");
+    click_drawn(cx, "review-option-2");
+    assert_eq!(view.update(cx, |v, _| v.conflict_text().unwrap().2), 1);
+    assert!(settled(&shell).is_empty());
+    click_drawn(cx, "review-replace-menu");
+    click_drawn(cx, "review-option-7");
+    wait_until(cx, &view, "transfer", |v| v.running.count() == 0);
+    let plan = settled(&shell).pop().unwrap();
+    assert_eq!(
+        plan.items,
+        [placed(r"C:\src\newer", r"C:\dst", Landing::Replaces)]
+    );
+}
+
+#[gpui::test]
+fn individual_conflict_menus_close_on_an_outside_press(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, two_folders(), Arc::clone(&shell), r"C:\src");
+    wait_until(cx, &view, "load", loaded(r"C:\src"));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|s| s.individual_conflicts = true, cx))
+    });
+    view.update(cx, |v, cx| {
+        v.run_transfer(everything(), PathBuf::from(r"C:\dst"), false, cx)
+    });
+    wait_until(cx, &view, "review", |v| v.conflict_rows().is_some());
+    for (action, arrow) in [
+        ("review-replace", "review-replace-menu"),
+        ("review-skip", "review-skip-menu"),
+    ] {
+        assert_eq!(
+            cx.debug_bounds(action).unwrap().right(),
+            cx.debug_bounds(arrow).unwrap().left()
+        );
+        click_drawn(cx, arrow);
+        assert!(cx.debug_bounds("review-option-0").is_some());
+        click_drawn(cx, arrow);
+        assert!(cx.debug_bounds("review-option-0").is_none());
+    }
+    click_drawn(cx, "review-replace-menu");
+    click_drawn(cx, "review-skip-menu");
+    assert!(cx.debug_bounds("review-option-2").is_some());
+    assert!(cx.debug_bounds("review-option-7").is_none());
+    let name = cx.debug_bounds("review-name").unwrap();
+    cx.simulate_click(
+        gpui::point(name.left() + gpui::px(3.), name.center().y),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("review-option-0").is_none());
+    click_drawn(cx, "review-replace-menu");
+    cx.simulate_click(
+        gpui::point(gpui::px(2.), gpui::px(2.)),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("review-option-0").is_none());
+    assert_eq!(view.update(cx, |v, _| v.conflict_text().unwrap().2), 0);
+    click_drawn(cx, "review-cancel");
+    wait_until(cx, &view, "cancelled", |v| v.running.count() == 0);
+    assert!(settled(&shell).is_empty());
+}
+
+#[gpui::test]
+fn individual_conflicts_validate_a_custom_name_and_can_abort(cx: &mut TestAppContext) {
+    let fs = two_folders();
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\src");
+    wait_until(cx, &view, "load", loaded(r"C:\src"));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|s| s.individual_conflicts = true, cx))
+    });
+    for abort in [true, false] {
+        view.update(cx, |v, cx| {
+            v.run_transfer(everything(), PathBuf::from(r"C:\dst"), false, cx)
+        });
+        wait_until(cx, &view, "review", |v| v.conflict_rows().is_some());
+        click_drawn(cx, "review-name");
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("b.txt"); // Reserved by a non-conflicting incoming file.
+        cx.simulate_keystrokes("enter");
+        assert_eq!(view.update(cx, |v, _| v.conflict_text().unwrap().2), 0);
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("manual.txt");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(view.update(cx, |v, _| v.conflict_text().unwrap().2), 1);
+        if abort {
+            cx.simulate_keystrokes("escape");
+        } else {
+            click_drawn(cx, "review-skip-menu");
+            click_drawn(cx, "review-option-1");
+        }
+        wait_until(cx, &view, "answered", |v| v.running.count() == 0);
+        if abort {
+            assert!(settled(&shell).is_empty());
+        }
+    }
+    assert!(settled(&shell)[0].items.contains(&placed(
+        r"C:\src\a.txt",
+        r"C:\dst",
+        Landing::Renamed("manual.txt".into())
+    )));
+}
+
 fn placed(source: &str, folder: &str, landing: Landing) -> Placed {
     Placed {
         source: PathBuf::from(source),
@@ -192,9 +330,9 @@ fn apply_to_all_and_escape_runs_nothing(cx: &mut TestAppContext) {
         [Choice::Replace, Choice::Replace, Choice::KeepBoth]
     );
     cx.simulate_keystrokes("ctrl-3");
-    assert_eq!(choices(&view, cx), [Choice::Skip; 3]);
+    assert_eq!(choices(&view, cx), vec![Choice::Skip; 3]);
     cx.simulate_keystrokes("ctrl-1");
-    assert_eq!(choices(&view, cx), [Choice::KeepBoth; 3]);
+    assert_eq!(choices(&view, cx), vec![Choice::KeepBoth; 3]);
 
     cx.simulate_keystrokes("escape");
     wait_until(cx, &view, "cancelled", |v| v.running.count() == 0);
@@ -395,7 +533,7 @@ fn a_large_conflicting_paste_asks_once_and_applies_to_all(cx: &mut TestAppContex
         .debug_bounds("conflict-all-replace")
         .expect("Replace all is drawn");
     cx.simulate_click(replace_all.center(), gpui::Modifiers::none());
-    assert_eq!(choices(&view, cx), [Choice::Replace; TAKEN]);
+    assert_eq!(choices(&view, cx), vec![Choice::Replace; TAKEN]);
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "pasted", |v| v.running.count() == 0);
     assert!(!asking(&view, cx));
@@ -423,7 +561,7 @@ fn a_large_conflicting_paste_asks_once_and_applies_to_all(cx: &mut TestAppContex
     cx.simulate_keystrokes("ctrl-v");
     wait_until(cx, &view, "asks again", |v| v.conflict_rows().is_some());
     cx.simulate_keystrokes("ctrl-3");
-    assert_eq!(choices(&view, cx), [Choice::Skip; TAKEN]);
+    assert_eq!(choices(&view, cx), vec![Choice::Skip; TAKEN]);
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "pasted again", |v| v.running.count() == 0);
     let ops = settled(&shell);
@@ -564,7 +702,7 @@ fn every_button_of_the_conflict_dialog_works_from_the_keyboard(cx: &mut TestAppC
     assert!(asking(&view, cx), "Enter on a button doesn't run Continue");
     tab_to(cx, "Button", &t!("conflict.all_skip"));
     space(cx);
-    assert_eq!(choices(cx), [Choice::Skip; 3]);
+    assert_eq!(choices(cx), vec![Choice::Skip; 3]);
 
     // A row's choices: the first row's Keep both, then its Replace.
     tab_to(cx, "RadioButton", &keep);

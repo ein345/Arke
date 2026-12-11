@@ -367,13 +367,7 @@ fn the_navigation_group_goes_to_the_pane_bar_and_back(cx: &mut TestAppContext) {
 }
 
 /// The selection's buttons in the order they fold into "⋯" with Cut hidden, the least used first.
-const FOLD_ORDER: [&str; 5] = [
-    "sel-open",
-    "sel-rename",
-    "sel-copy-path",
-    "sel-copy",
-    "sel-delete",
-];
+const FOLD_ORDER: [&str; 4] = ["sel-open", "sel-rename", "sel-copy", "sel-delete"];
 
 /// With Delete first, Cut hidden and Split before Sort, the pane bar still folds by the width
 /// alone and in its own order (the least used first, Delete last), whatever the order drawn:
@@ -427,7 +421,16 @@ fn the_pane_bar_folds_with_the_users_order(cx: &mut TestAppContext) {
         let row = bounds(cx, "pane-row");
         let ends: Vec<Bounds<Pixels>> = FOLD_ORDER
             .iter()
-            .chain(["sel-more", "toggle-split", "toggle-preview", "view-options"].iter())
+            .chain(
+                [
+                    "sel-copy-path",
+                    "sel-more",
+                    "toggle-split",
+                    "toggle-preview",
+                    "view-options",
+                ]
+                .iter(),
+            )
             .filter_map(|id| {
                 if drawn(cx, id) {
                     Some(bounds(cx, id))

@@ -130,6 +130,21 @@ fn windows_rows_arke_has_leave_more_options(cx: &mut TestAppContext) {
     let rows = more_options(&view, cx);
     assert_eq!(count(&rows, "Open with ›"), 0, "{rows:?}");
     assert_eq!(count(&rows, "Open in Terminal"), 1, "{rows:?}");
+
+    // The host returns the system Open with cascade unopened, before it has an `openas` child.
+    cx.simulate_keystrokes("escape");
+    let label = crate::shell::system_cascade_labels()[1].as_str();
+    *shell.extra_menu.lock() = vec![ShellMenuEntry::Submenu {
+        label: label.into(),
+        access: None,
+        enabled: true,
+        icon: None,
+        children: Vec::new(),
+        lazy: Some(9),
+    }];
+    right_click(&view, cx, Some(0));
+    wait_whole(&view, cx);
+    assert_eq!(count(&more_options(&view, cx), &format!("{label} ›")), 0);
 }
 
 /// What the fake registry has for "New": a zip's bytes, Word's template, the text document, and
@@ -376,14 +391,18 @@ fn packaged_commands_come_once_and_blocked_ones_stay_out(cx: &mut TestAppContext
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
 
+    let (ready, gate) = flume::unbounded();
+    *shell.menu_gate.lock() = Some(gate);
     right_click(&view, cx, Some(0));
-    wait_whole(&view, cx);
     wait_until(cx, &view, "the scanner's command", |v| {
         v.context_menu
             .open
             .as_ref()
             .is_some_and(|m| m.more_options_command("Scan with the scanner").is_some())
     });
+    assert_eq!(count(&more_options(&view, cx), "Ask Copilot"), 0);
+    ready.send(()).unwrap();
+    wait_whole(&view, cx);
     // Terminal's read on its own too, then left out as the whole menu has it.
     wait_shell_in(cx, "terminal read", || {
         shell.extensions_read.lock().contains(&TERMINAL.to_owned())
@@ -414,4 +433,45 @@ fn packaged_commands_come_once_and_blocked_ones_stay_out(cx: &mut TestAppContext
         !shell.shell_invoked.lock().is_empty()
     });
     assert_eq!(*shell.shell_invoked.lock(), [(100, 1)]);
+}
+
+/// An inline command can be selected and run while another extension holds the classic menu.
+#[gpui::test]
+fn expanded_packaged_command_runs_before_the_classic_menu_arrives(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\p", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    *shell.packaged_types.lock() = vec![(SCANNER.into(), vec![".txt".into()])];
+    let label = "Scan with the scanner";
+    shell.extensions.lock().push((
+        MenuHandler::command(SCANNER),
+        vec![shell_item(1, label, Some(SCANNER))],
+    ));
+    let (ready, gate) = flume::unbounded();
+    *shell.menu_gate.lock() = Some(gate);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.expand_more_options = true, cx);
+        });
+    });
+
+    right_click(&view, cx, Some(0));
+    wait_until(cx, &view, "the scanner appears in the main menu", |v| {
+        v.context_menu.open.as_ref().is_some_and(|menu| {
+            menu.entries
+                .iter()
+                .any(|entry| matches!(entry, E::Item(item) if &*item.label == label))
+        })
+    });
+    super::popup_menus::highlight_row(cx, label);
+    cx.simulate_keystrokes("enter");
+    wait_shell_in(
+        cx,
+        "the command runs while the whole menu is blocked",
+        || !shell.shell_invoked.lock().is_empty(),
+    );
+    assert_eq!(*shell.shell_invoked.lock(), [(100, 1)]);
+    ready.send(()).unwrap();
 }

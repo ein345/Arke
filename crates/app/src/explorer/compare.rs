@@ -121,7 +121,11 @@ impl Explorer {
             "toggle-sync",
             Icon::Link,
             self.pane.synced,
-            format!("{} (Ctrl+Shift+S)", t!("compare.sync_tip")),
+            crate::commands::action_tip(
+                t!("compare.sync_tip").into(),
+                &crate::workspace::ToggleSyncBrowsing,
+                cx,
+            ),
             cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ExplorerEvent::ToggleSync)),
         )
         .into_any_element()
@@ -133,7 +137,11 @@ impl Explorer {
             "toggle-compare",
             Icon::Compare,
             self.pane.comparing,
-            format!("{} (Ctrl+Shift+D)", t!("compare.compare_tip")),
+            crate::commands::action_tip(
+                t!("compare.compare_tip").into(),
+                &crate::workspace::CompareFolders,
+                cx,
+            ),
             cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ExplorerEvent::ToggleCompare)),
         )
         .into_any_element()
@@ -150,7 +158,7 @@ fn toggle(
     id: &'static str,
     icon: Icon,
     on: bool,
-    tip: String,
+    tip: SharedString,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     // A new id per state, so the tooltip from before the click doesn't linger.

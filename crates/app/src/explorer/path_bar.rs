@@ -11,7 +11,8 @@
 //!   levels. The › before the first segment lists Home, Documents, every drive with its free space
 //!   and the network shares opened before (#354). The menu opens under the bar, or above it when
 //!   there is no room below.
-//! - While typing, matching folders show below: Up/Down to pick, Tab to complete, Enter to go.
+//! - While typing, matching files and folders appear below. Arrows change the preview, a path
+//!   separator, Tab or a click accepts the name, and Enter opens it.
 //! - A ⌄ button ends the bar (Alt+Down or F4 in the box): the folders visited or typed lately,
 //!   newest first, each once, up to 20, from the settings' `recent`; its last row clears them.
 //! - With the tabs in the title bar, a magnifier ends the bar: it (or Ctrl+F) turns the same box
@@ -39,9 +40,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::drop_policy::{Role, Target as DropTarget};
-use super::{
-    AppEvent, DropPlace, Explorer, ExplorerEvent, Look, TakesDrops as _, kind_icon, spawn_thread,
-};
+use super::{DropPlace, Explorer, ExplorerEvent, Look, TakesDrops as _, kind_icon, spawn_thread};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::components::MenuRow;
@@ -68,14 +67,12 @@ fn path_field(editing: bool) -> (gpui::Rgba, gpui::Rgba) {
 /// How much more readily the levels above the current folder shrink than the current folder
 /// itself, once collapsing levels into "…" isn't enough (a single very long name).
 const CRUMBS_GIVE_WAY: f32 = 1000.;
-/// Max autocomplete entries
-const MAX_SUGGESTIONS: usize = 8;
 /// Folder menu width
 fn popup_w() -> gpui::Pixels {
     crate::theme::scaled_px(260.)
 }
-/// The drive menu is wider: its rows also show free space.
-fn roots_popup_w() -> gpui::Pixels {
+/// Extra room for drive details, recent paths or the indentation of hidden ancestors.
+fn wide_popup_w() -> gpui::Pixels {
     crate::theme::scaled_px(320.)
 }
 fn popup_max_h() -> gpui::Pixels {
@@ -102,8 +99,10 @@ pub(super) fn bind_keys(cx: &mut App) {
 /// Which button opened the path bar's menu (that button draws as open).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Menu {
-    /// A › between segments (the folders of a level), or "…" (the collapsed levels).
+    /// A › between segments (the folders of a level).
     Levels,
+    /// The "…" lists a chain of hidden ancestors, from shallowest to deepest.
+    Ancestors,
     /// The trailing › (subfolders of the current folder).
     Tail,
     /// The › before the first segment: Home, Documents, the drives and network shares (#354).
@@ -223,6 +222,7 @@ impl PathBar {
 
     /// Starts editing with `text` in the box, all of it selected; Tab completes once it changes.
     pub(super) fn begin_edit(&mut self, text: String, cx: &mut App) {
+        self.suggest.clear();
         self.entry.clone_from(&text);
         self.input.update(cx, |input, cx| {
             input.set_text(text, cx);
@@ -270,13 +270,20 @@ struct Dismissed {
 /// Autocomplete while typing a path.
 #[derive(Default)]
 struct Suggest {
-    items: Vec<(String, PathBuf)>,
+    /// Indices into the sorted listing. Only rows in the viewport need icons and full paths.
+    items: Vec<usize>,
+    /// The typed leaf that produced these rows, kept while the arrows preview other matches.
+    prefix: String,
     highlighted: Option<usize>,
     /// Last listed folder, so typing doesn't reread on every keystroke. Whole entries are kept
     /// (not just names) so the hidden rules are applied at match time and a "Show hidden items"
     /// toggle while typing takes effect without relisting.
-    listed: Option<(PathBuf, Arc<Vec<Entry>>)>,
-    request: u64,
+    listed: Option<(PathBuf, Vec<Entry>)>,
+    pending: Option<(u64, PathBuf)>,
+    scroll: gpui::UniformListScrollHandle,
+    scrollbar: crate::scrollbar::ScrollbarDrag,
+    /// A separator accepted a file. Enter still opens it with the trailing slash in the field.
+    accepted_file: Option<PathBuf>,
 }
 
 /// Path bar bounds after layout (menus align to it).
@@ -290,13 +297,18 @@ impl Suggest {
     fn clear(&mut self) {
         self.items.clear();
         self.highlighted = None;
-        self.request = 0;
+        self.pending = None;
+        self.accepted_file = None;
     }
 
-    /// The highlighted suggestion.
-    fn chosen(&self) -> Option<PathBuf> {
-        let ix = self.highlighted?;
-        self.items.get(ix).map(|(_, p)| p.clone())
+    fn item(&self, row: usize) -> Option<(&Path, &Entry)> {
+        let (dir, entries) = self.listed.as_ref()?;
+        Some((dir, entries.get(*self.items.get(row)?)?))
+    }
+
+    fn target(&self, row: usize) -> Option<(PathBuf, bool)> {
+        let (dir, entry) = self.item(row)?;
+        Some((dir.join(&*entry.name), entry.is_dir_like()))
     }
 }
 
@@ -326,7 +338,7 @@ pub(super) fn list_blocking(
 
 /// Split input into the folder to list and the name prefix. `C:\Users\Pu` -> (`C:\Users\`, `Pu`).
 fn split_input(base: &Path, text: &str) -> Option<(PathBuf, String)> {
-    let text = text.trim().trim_matches('"').replace('/', "\\");
+    let text = text.trim_start().trim_matches('"').replace('/', "\\");
     if text.is_empty() {
         return None;
     }
@@ -343,65 +355,67 @@ fn split_input(base: &Path, text: &str) -> Option<(PathBuf, String)> {
     }
 }
 
-/// Prefix matches first, then substring matches; exact matches are skipped (already typed).
+/// Exact names first, then prefix and substring matches in the listing's natural order.
 ///
-/// `names` pairs each folder name with whether the list would hide it (see [`Entry::concealed`]).
-/// Hidden folders are offered only when the typed prefix starts with `$` or `.` and the name starts
+/// `names` pairs each cached lowercase name with whether the list would hide it (see [`Entry::concealed`]).
+/// Hidden entries are offered only when the typed prefix starts with `$` or `.` and the name starts
 /// with it, so typing `$Win` still completes `$WinREAgent` the way File Explorer lets you type a
 /// hidden name, while an empty or ordinary prefix never surfaces them.
-fn matching<'a>(names: impl IntoIterator<Item = (&'a str, bool)>, prefix: &str) -> Vec<String> {
+fn matching_indices<S: AsRef<str>>(
+    names: impl IntoIterator<Item = (S, bool)>,
+    prefix: &str,
+) -> Vec<usize> {
     let lower = prefix.to_lowercase();
     let reveal = lower.starts_with(['$', '.']);
-    let mut starts: Vec<&str> = Vec::new();
-    let mut contains: Vec<&str> = Vec::new();
-    for (name, concealed) in names {
-        let n = name.to_lowercase();
+    let mut exact = Vec::new();
+    let mut starts = Vec::new();
+    let mut contains = Vec::new();
+    for (index, (name, concealed)) in names.into_iter().enumerate() {
+        let n = name.as_ref();
+        if concealed && !(reveal && n.starts_with(&lower)) {
+            continue;
+        }
         if n == lower {
-            continue;
-        }
-        if concealed {
-            if reveal && n.starts_with(&lower) {
-                starts.push(name);
-            }
-            continue;
-        }
-        if n.starts_with(&lower) {
-            starts.push(name);
+            exact.push(index);
+        } else if n.starts_with(&lower) {
+            starts.push(index);
         } else if !lower.is_empty() && n.contains(&lower) {
-            contains.push(name);
+            contains.push(index);
         }
     }
-    starts
-        .into_iter()
-        .chain(contains)
-        .take(MAX_SUGGESTIONS)
-        .map(str::to_owned)
-        .collect()
+    exact.append(&mut starts);
+    exact.append(&mut contains);
+    exact
 }
 
 impl Explorer {
     // ───────────────────────── Folder menus (› and "…") ─────────────────────────
 
-    /// List folders in `dir` in the background. Results go to `handle_path_folders`.
-    /// Lists the folders in `dir` on a background thread. Hidden ones are kept: the › menu and
-    /// autocomplete each apply the list's hidden rules when they use the result.
-    fn list_folders(&self, dir: PathBuf, request: u64) {
+    /// Breadcrumbs and autocomplete share the directory reader. A slow result can only update
+    /// the window and request that asked for it.
+    fn list_path_entries(
+        &self,
+        dir: PathBuf,
+        request: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let fs = Arc::clone(&self.services.fs);
         let probe = self.services.shell.net_probe();
-        let tx = self.events_tx.clone();
-        spawn_thread("path-folders", move || {
-            let mut folders: Vec<Entry> = list_blocking(&*fs, probe.as_deref(), &dir)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(Entry::is_dir_like)
-                .collect();
-            folders.sort_by(|a, b| arke_core::sort::natural_cmp(&a.sort_key, &b.sort_key));
-            let _ = tx.send(AppEvent::PathFolders {
-                request,
-                dir,
-                folders,
-            });
+        let (tx, rx) = flume::bounded(1);
+        spawn_thread("path-entries", move || {
+            let mut entries = list_blocking(&*fs, probe.as_deref(), &dir).unwrap_or_default();
+            entries.sort_by(|a, b| arke_core::sort::natural_cmp(&a.sort_key, &b.sort_key));
+            let _ = tx.send((dir, entries));
         });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok((dir, entries)) = rx.recv_async().await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.handle_path_entries(request, dir, entries, window, cx);
+                });
+            }
+        })
+        .detach();
     }
 
     fn open_path_popup(
@@ -457,7 +471,7 @@ impl Explorer {
         let at = window.mouse_position().x;
         // The keyboard stays where the drag started: the list is for the pointer (#795).
         let keys = window.focused(cx);
-        self.open_path_popup(Some(items), None, Menu::Levels, at, false, window, cx);
+        self.open_path_popup(Some(items), None, Menu::Ancestors, at, false, window, cx);
         if let Some(keys) = keys {
             window.focus(&keys, cx);
         }
@@ -482,7 +496,7 @@ impl Explorer {
             Menu::Levels
         };
         let request = self.open_path_popup(None, current, menu, at, keys, window, cx);
-        self.list_folders(dir, request);
+        self.list_path_entries(dir, request, window, cx);
     }
 
     /// The first segment of the current path (the drive, or `\\server`). None on Home, which is
@@ -613,11 +627,12 @@ impl Explorer {
         }
     }
 
-    pub(super) fn handle_path_folders(
+    fn handle_path_entries(
         &mut self,
         request: u64,
-        dir: &Path,
-        folders: Vec<Entry>,
+        dir: PathBuf,
+        entries: Vec<Entry>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let show_hidden = self.display.show_hidden;
@@ -629,9 +644,9 @@ impl Explorer {
         {
             // Same rules as the list, so protected system folders and dot folders follow their
             // settings here too.
-            let items: Vec<PopupItem> = folders
+            let items: Vec<PopupItem> = entries
                 .iter()
-                .filter(|e| !e.concealed(show_hidden))
+                .filter(|e| e.is_dir_like() && !e.concealed(show_hidden))
                 .map(|e| {
                     let name = e.name.to_string();
                     let path = dir.join(&name);
@@ -641,9 +656,16 @@ impl Explorer {
             popup.highlighted = current_row(&items, popup.current.as_deref());
             popup.items = Some(items);
             cx.notify();
-        } else if self.path_bar.suggest.request == request {
-            self.path_bar.suggest.listed = Some((dir.to_path_buf(), Arc::new(folders)));
-            self.refresh_suggestions(cx);
+        } else if self
+            .path_bar
+            .suggest
+            .pending
+            .as_ref()
+            .is_some_and(|(id, _)| *id == request)
+        {
+            self.path_bar.suggest.listed = Some((dir, entries));
+            self.path_bar.suggest.pending = None;
+            self.refresh_suggestions(window, cx);
         }
     }
 
@@ -713,38 +735,80 @@ impl Explorer {
 
     // ───────────────────────── Autocomplete ─────────────────────────
 
+    pub(super) fn path_input_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.path_bar.input.read(cx);
+        if input.accepted_completion()
+            && let Some((path, directory)) = self.chosen_suggestion()
+        {
+            self.accept_path_match(path, directory, true, window, cx);
+            return;
+        }
+        self.path_bar.suggest.accepted_file = None;
+        if input.is_composing() {
+            self.clear_suggestions();
+            cx.notify();
+            return;
+        }
+        let typed = input.text();
+        if input.typed_at_end()
+            && matches!(typed.as_bytes(), [letter] | [letter, b':'] if letter.is_ascii_alphabetic())
+            && !self.on_remote()
+        {
+            let suffix = if typed.len() == 1 { ":/" } else { "/" };
+            self.path_bar.input.update(cx, |input, cx| {
+                input.suggest_suffix(suffix, window, cx);
+            });
+        }
+        self.refresh_suggestions(window, cx);
+    }
+
     /// Input changed: filter the cached listing right away, or list in the background if not
     /// cached.
-    pub(super) fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
-        let text = self.path_bar.input.read(cx).text().to_owned();
+    fn refresh_suggestions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.path_bar.input.read(cx);
+        let auto = input.typed_at_end();
+        let text = input.text().to_owned();
         let expanded = self.services.shell.expand_env(&text);
         let base = self
             .display_path()
             .map_or_else(|| PathBuf::from("C:\\"), Path::to_path_buf);
         let Some((dir, prefix)) = split_input(&base, &expanded) else {
-            self.path_bar.suggest.items.clear();
-            self.path_bar.suggest.highlighted = None;
+            self.clear_suggestions();
             cx.notify();
             return;
         };
         match &self.path_bar.suggest.listed {
-            Some((listed, folders)) if *listed == dir => {
+            Some((listed, entries)) if *listed == dir => {
                 let show_hidden = self.display.show_hidden;
-                let names = folders.iter().map(|e| (&*e.name, e.concealed(show_hidden)));
-                self.path_bar.suggest.items = matching(names, &prefix)
-                    .into_iter()
-                    .map(|n| {
-                        let path = dir.join(&n);
-                        (n, path)
-                    })
-                    .collect();
+                let names = entries
+                    .iter()
+                    .map(|e| (&*e.sort_key, e.concealed(show_hidden)));
+                self.path_bar.suggest.items = matching_indices(names, &prefix);
                 self.path_bar.suggest.highlighted = None;
+                self.path_bar.suggest.prefix = prefix;
+                self.path_bar.suggest.pending = None;
+                self.path_bar
+                    .suggest
+                    .scroll
+                    .scroll_to_item(0, gpui::ScrollStrategy::Top);
+                if auto && !self.path_bar.suggest.prefix.is_empty() {
+                    self.preview_suggestion(0, window, cx);
+                }
             }
             _ => {
                 self.path_bar.suggest.items.clear();
                 self.path_bar.suggest.highlighted = None;
-                self.path_bar.suggest.request = next_request();
-                self.list_folders(dir, self.path_bar.suggest.request);
+                if !self
+                    .path_bar
+                    .suggest
+                    .pending
+                    .as_ref()
+                    .is_some_and(|(_, pending)| *pending == dir)
+                {
+                    let request = next_request();
+                    self.path_bar.suggest.pending = Some((request, dir.clone()));
+                    self.list_path_entries(dir, request, window, cx);
+                }
             }
         }
         cx.notify();
@@ -755,35 +819,94 @@ impl Explorer {
     }
 
     /// Selected suggestion (Enter goes there).
-    pub(super) fn chosen_suggestion(&self) -> Option<PathBuf> {
-        self.path_bar.suggest.chosen()
+    pub(super) fn chosen_suggestion(&self) -> Option<(PathBuf, bool)> {
+        let suggest = &self.path_bar.suggest;
+        if let Some(path) = &suggest.accepted_file {
+            return Some((path.clone(), false));
+        }
+        suggest.target(suggest.highlighted?)
     }
 
-    /// Tab: complete the selected suggestion (or the first) and append `/` for the next level.
-    fn complete_suggestion(&mut self, cx: &mut Context<Self>) {
-        let ix = self.path_bar.suggest.highlighted.unwrap_or(0);
-        let Some((_, path)) = self.path_bar.suggest.items.get(ix).cloned() else {
+    pub(super) fn open_path_match(
+        &mut self,
+        target: PathBuf,
+        directory: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !directory && self.locked_elsewhere(&target) {
+            self.locked_nav(target, Vec::new(), cx);
+        } else {
+            // Typed paths and suggested paths both reveal an opened file in its parent folder.
+            self.open_from_path_bar(target, cx);
+        }
+    }
+
+    fn preview_suggestion(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let suggest = &mut self.path_bar.suggest;
+        let Some((dir, entry)) = suggest.item(row) else {
             return;
         };
+        let name = &*entry.name;
+        let mut text = arke_core::path::display_slashes(&dir.join(name));
+        let start = text.len() - name.len();
+        let prefix = &suggest.prefix;
+        let end = name
+            .char_indices()
+            .nth(prefix.chars().count())
+            .map_or(name.len(), |(i, _)| i);
+        let suffix = if name[..end].to_lowercase() == prefix.to_lowercase() {
+            text.replace_range(start..start + end, prefix);
+            start + prefix.len()
+        } else {
+            start
+        };
+        suggest.highlighted = Some(row);
+        suggest
+            .scroll
+            .scroll_to_item(row, gpui::ScrollStrategy::Nearest);
+        self.path_bar.input.update(cx, |input, cx| {
+            input.preview_completion(text, suffix, window, cx)
+        });
+    }
+
+    /// Complete the selected suggestion (or the first) and append `/` for the next level.
+    fn complete_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ix = self.path_bar.suggest.highlighted.unwrap_or(0);
+        let Some((path, directory)) = self.path_bar.suggest.target(ix) else {
+            return;
+        };
+        self.accept_path_match(path, directory, directory, window, cx);
+    }
+
+    fn accept_path_match(
+        &mut self,
+        path: PathBuf,
+        directory: bool,
+        separator: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut text = arke_core::path::display_slashes(&path);
-        if !text.ends_with('/') {
+        if separator && !text.ends_with('/') {
             text.push('/');
         }
-        // Already completed: Tab moves on instead of repeating it.
-        if self.path_bar.input.read(cx).text() == text {
-            cx.emit(ExplorerEvent::StepStop(true));
-            return;
-        }
         // Completes what was typed: Ctrl+Z takes it back to that.
-        self.path_bar
-            .input
-            .update(cx, |input, cx| input.replace_text(text, cx));
-        self.refresh_suggestions(cx);
+        self.path_bar.input.update(cx, |input, cx| {
+            let end = text.len();
+            input.complete_text(text, end, window, cx);
+        });
+        if directory {
+            self.refresh_suggestions(window, cx);
+        } else {
+            self.clear_suggestions();
+            self.path_bar.suggest.accepted_file = Some(path);
+            cx.notify();
+        }
     }
 
     // ───────────────────────── Keyboard ─────────────────────────
 
-    fn move_path_highlight(&mut self, forward: bool, cx: &mut Context<Self>) {
+    fn move_path_highlight(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (len, current) = match &self.path_bar.popup {
             Some(p) => (p.items.as_ref().map_or(0, Vec::len), p.highlighted),
             None => (
@@ -805,24 +928,25 @@ impl Explorer {
                 p.highlighted = Some(next);
                 p.keyboard = true;
             }
-            None => self.path_bar.suggest.highlighted = Some(next),
+            None => self.preview_suggestion(next, window, cx),
         }
         cx.notify();
     }
 
-    pub(super) fn path_up(&mut self, _: &PathUp, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_path_highlight(false, cx);
+    pub(super) fn path_up(&mut self, _: &PathUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_path_highlight(false, window, cx);
     }
 
-    pub(super) fn path_down(&mut self, _: &PathDown, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_path_highlight(true, cx);
+    pub(super) fn path_down(&mut self, _: &PathDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_path_highlight(true, window, cx);
     }
 
     /// Nothing was typed since the keyboard came to the box (whatever it showed), or no folder
     /// matches what was typed.
     fn nothing_to_complete(&self, cx: &Context<Self>) -> bool {
         self.path_bar.suggest.items.is_empty()
-            || self.path_bar.input.read(cx).text() == self.path_bar.entry
+            || (self.path_bar.suggest.highlighted.is_none()
+                && self.path_bar.input.read(cx).text() == self.path_bar.entry)
     }
 
     pub(super) fn path_accept(
@@ -838,7 +962,7 @@ impl Explorer {
             None if self.path_bar.popup.is_none() && self.nothing_to_complete(cx) => {
                 cx.emit(ExplorerEvent::StepStop(true));
             }
-            None if self.path_bar.popup.is_none() => self.complete_suggestion(cx),
+            None if self.path_bar.popup.is_none() => self.complete_suggestion(window, cx),
             None => {}
         }
     }
@@ -1151,14 +1275,10 @@ impl Explorer {
                 .on_action(cx.listener(Self::path_down))
                 .on_action(cx.listener(Self::path_accept))
                 .on_action(cx.listener(Self::path_recent))
-                // A press anywhere else ends editing, as clicking the list does, even on parts that
-                // don't take focus (header rows, the sidebar, the title row). Not while the input's
-                // own edit menu is open: that press is for the menu.
-                .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    if this.path_bar.editing && !this.path_bar.input.read(cx).menu_open() {
-                        this.stop_edit_path(window, cx);
-                    }
-                }))
+                // When suggestions are drawn, their panel handles outside presses for both.
+                .when(self.path_bar.suggest.items.is_empty() || self.path_bar.popup.is_some(), |bar| {
+                    bar.on_mouse_down_out(cx.listener(Self::path_press_outside))
+                })
                 .px(theme::s_8())
                 .child(div().flex_1().min_w_0().child(self.path_bar.input.clone()))
                 .child(Self::recent_button(false, cx))
@@ -1427,31 +1547,32 @@ impl Explorer {
         let popup = self.path_bar.popup.as_ref()?;
         let bar = self.path_bar.bounds.get();
         let target = cx.entity();
-        let rows = popup
-            .items
-            .as_deref()?
-            .iter()
-            .enumerate()
-            .filter_map(|(ix, item)| {
-                let dest = item.path()?.to_path_buf();
-                let row = MenuRow::new(("path-drop-row", ix), item.name.clone())
-                    .icon_element(kind_icon(FileKind::Folder, theme::icon()))
-                    .selector(format!("path-drop-row-{ix}"))
-                    .into_div();
-                Some(super::columns::accept_drops(
-                    row,
-                    dest,
-                    super::drop_policy::Role::Levels,
-                    true,
-                    &target,
-                ))
-            });
+        let items = popup.items.as_deref()?;
+        let rows = items.iter().enumerate().filter_map(|(ix, item)| {
+            let dest = item.path()?.to_path_buf();
+            let row = MenuRow::new(("path-drop-row", ix), item.name.clone())
+                .icon_element(kind_icon(FileKind::Folder, theme::icon()))
+                .map(|row| indent_ancestor(row, ix, items.len()))
+                .selector(format!("path-drop-row-{ix}"))
+                .into_div();
+            Some(super::columns::accept_drops(
+                row,
+                dest,
+                super::drop_policy::Role::Levels,
+                true,
+                &target,
+            ))
+        });
         Some(
             deferred(
                 anchored()
                     .position(point(popup.control.left(), bar.bottom() + theme::s_4()))
                     .snap_to_window_with_margin(theme::s_8())
-                    .child(menu_panel("path-drop-panel").w(popup_w()).children(rows)),
+                    .child(
+                        menu_panel("path-drop-panel")
+                            .w(wide_popup_w())
+                            .children(rows),
+                    ),
             )
             .with_priority(1)
             .into_any_element(),
@@ -1505,6 +1626,7 @@ impl Explorer {
                     });
                     let row = MenuRow::new(("path-popup-row", ix), item.name.clone())
                         .icon_element(icon)
+                        .when(popup.menu == Menu::Ancestors, |row| indent_ancestor(row, ix, items.len()))
                         .when_some(item.detail.clone(), MenuRow::detail)
                         .highlighted(popup.keyboard && popup.highlighted == Some(ix))
                         .bold(current)
@@ -1527,15 +1649,14 @@ impl Explorer {
                 ))
                 .into_any_element(),
         };
-        // The drives and the recent locations list wider names than a folder's.
-        let wide = matches!(popup.menu, Menu::Roots | Menu::Recent);
+        let wide = matches!(popup.menu, Menu::Roots | Menu::Recent | Menu::Ancestors);
         let panel = menu_panel("path-popup")
             .aria_label(match popup.menu {
                 Menu::Roots => t!("a11y.roots"),
                 Menu::Recent => t!("path.history"),
-                Menu::Levels | Menu::Tail => t!("a11y.subfolders"),
+                Menu::Levels | Menu::Tail | Menu::Ancestors => t!("a11y.subfolders"),
             })
-            .w(if wide { roots_popup_w() } else { popup_w() })
+            .w(if wide { wide_popup_w() } else { popup_w() })
             .child(body);
         // A menu: a short fade where it is, as the context menus.
         if !crate::motion::enabled() {
@@ -1552,42 +1673,89 @@ impl Explorer {
         )
     }
 
+    fn path_press_outside(
+        &mut self,
+        e: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.path_bar.editing
+            && !self.path_bar.bounds.get().contains(&e.position)
+            && !self.path_bar.input.read(cx).menu_open()
+        {
+            self.stop_edit_path(window, cx);
+        }
+    }
+
     fn render_suggestions(&self, cx: &mut Context<Self>) -> AnyElement {
         let bar = self.path_bar.bounds.get();
-        let rows = self
-            .path_bar
-            .suggest
-            .items
-            .iter()
-            .enumerate()
-            .map(|(ix, (name, path))| {
-                let path = path.clone();
-                folder_row(
-                    ("path-suggest", ix),
-                    name.clone(),
-                    self.path_bar.suggest.highlighted == Some(ix),
-                    false,
-                )
-                // Navigate on mouse down; on click the input has already lost focus and the list is
-                // gone.
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.stop_edit_path(window, cx);
-                        this.open_from_path_bar(path.clone(), cx);
-                    }),
-                )
-            });
+        let suggest = &self.path_bar.suggest;
+        let count = suggest.items.len();
+        let list = gpui::uniform_list(
+            "path-suggestions",
+            count,
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|row| {
+                        let suggest = &this.path_bar.suggest;
+                        let (_, entry) = suggest.item(row)?;
+                        let highlighted = suggest.highlighted == Some(row);
+                        Some(
+                            MenuRow::new(("path-suggest", row), entry.name.to_string())
+                                .icon_element(kind_icon(
+                                    arke_core::filetype::file_kind(entry),
+                                    theme::icon(),
+                                ))
+                                .highlighted(highlighted)
+                                .selector(format!("path-suggestion-{row}"))
+                                .w_full()
+                                .mx_0()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    if let Some((path, directory)) =
+                                        this.path_bar.suggest.target(row)
+                                    {
+                                        this.accept_path_match(
+                                            path, directory, directory, window, cx,
+                                        );
+                                    }
+                                }))
+                                .into_div()
+                                .when(
+                                    highlighted,
+                                    gpui::StatefulInteractiveElement::a11y_focus_override,
+                                )
+                                .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                }),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .w_full()
+        .track_scroll(&suggest.scroll)
+        .h((theme::h_ctl_md() * count as f32).min(popup_max_h()));
         deferred(
             anchored()
                 .position(point(bar.left(), bar.bottom() + theme::s_4()))
                 .snap_to_window_with_margin(theme::s_8())
                 .child(
                     menu_panel("path-suggest-panel")
-                        .aria_label(t!("a11y.subfolders"))
+                        .aria_label(t!("a11y.results"))
+                        .on_mouse_down_out(cx.listener(Self::path_press_outside))
+                        .px(theme::menu_inset())
                         .w(bar.size.width.max(popup_w()))
-                        .children(rows)
+                        .child(
+                            div()
+                                .relative()
+                                .child(list)
+                                .child(crate::scrollbar::scrollbar(
+                                    suggest.scroll.0.borrow().base_handle.clone(),
+                                    Rc::clone(&suggest.scrollbar),
+                                )),
+                        )
                         .child(note(t!("path.suggest_hint").into_owned())),
                 ),
         )
@@ -1620,7 +1788,7 @@ fn more_piece(i: usize, hidden: Vec<(String, PathBuf)>, cx: &mut Context<Explore
         .children(spring_bar)
         .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
             cx.stop_propagation();
-            if this.reopens_dismissed(Menu::Levels, None, e) {
+            if this.reopens_dismissed(Menu::Ancestors, None, e) {
                 return;
             }
             let items = hidden
@@ -1630,7 +1798,7 @@ fn more_piece(i: usize, hidden: Vec<(String, PathBuf)>, cx: &mut Context<Explore
             this.open_path_popup(
                 Some(items),
                 None,
-                Menu::Levels,
+                Menu::Ancestors,
                 e.position().x,
                 e.is_keyboard(),
                 window,
@@ -1638,6 +1806,28 @@ fn more_piece(i: usize, hidden: Vec<(String, PathBuf)>, cx: &mut Context<Explore
             );
         }))
         .into_any_element()
+}
+
+/// Indent the contents, keeping the whole row clickable. A deep path shares the menu's extra
+/// width among its levels so the deepest folder name still has room.
+fn indent_ancestor(row: MenuRow, depth: usize, count: usize) -> MenuRow {
+    if depth == 0 {
+        return row;
+    }
+    let step = theme::tree_indent().min((wide_popup_w() - popup_w()) / (count - 1) as f32);
+    let inset = theme::s_8() + step * depth as f32;
+    row.relative().pl(inset).child(
+        div()
+            .debug_selector(move || format!("path-level-guide-{depth}"))
+            .absolute()
+            .top_0()
+            .left(inset - step * 0.6)
+            .w(step * 0.45)
+            .h(theme::h_ctl_md() / 2.)
+            .border_l_1()
+            .border_b_1()
+            .border_color(theme::line_strong()),
+    )
 }
 
 /// Widest the text of the tag after the breadcrumbs gets (cut off with "…").
@@ -1957,22 +2147,6 @@ fn menu_panel(id: &'static str) -> gpui::Stateful<gpui::Div> {
         .text_color(theme::text())
 }
 
-fn folder_row(
-    id: impl Into<gpui::ElementId>,
-    name: String,
-    highlighted: bool,
-    current: bool,
-) -> gpui::Stateful<gpui::Div> {
-    MenuRow::new(id, name)
-        .icon_element(kind_icon(FileKind::Folder, theme::icon()))
-        .highlighted(highlighted)
-        .bold(current)
-        .into_div()
-        // The keys stay in the path bar (or with what opened the menu), which isn't around the
-        // menu: a screen reader reads the row the arrows are on (#795).
-        .when(highlighted, gpui::StatefulInteractiveElement::a11y_focus_override)
-}
-
 /// The row of `current` in `items`, if it is there.
 fn current_row(items: &[PopupItem], current: Option<&Path>) -> Option<usize> {
     let current = current?;
@@ -2034,11 +2208,9 @@ impl Explorer {
 
     /// Tests: current autocomplete entries.
     pub(crate) fn suggestion_names(&self) -> Vec<String> {
-        self.path_bar
-            .suggest
-            .items
-            .iter()
-            .map(|(n, _)| n.clone())
+        let suggest = &self.path_bar.suggest;
+        (0..suggest.items.len())
+            .filter_map(|row| suggest.item(row).map(|(_, entry)| entry.name.to_string()))
             .collect()
     }
 
@@ -2061,6 +2233,20 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn matching<'a>(
+        names: impl IntoIterator<Item = (&'a str, bool)>,
+        prefix: &str,
+    ) -> Vec<&'a str> {
+        let names: Vec<_> = names.into_iter().collect();
+        matching_indices(
+            names.iter().map(|(n, hidden)| (n.to_lowercase(), *hidden)),
+            prefix,
+        )
+        .into_iter()
+        .map(|i| names[i].0)
+        .collect()
+    }
 
     #[test]
     fn the_recent_list_shows_each_place_once_and_at_most_twenty() {
@@ -2103,8 +2289,7 @@ mod tests {
             matching(names, "do"),
             ["Downloads", "Documents", "docs", "My Docs"]
         );
-        // Exact matches are skipped (already typed).
-        assert_eq!(matching(names, "docs"), ["My Docs"]);
+        assert_eq!(matching(names, "docs"), ["docs", "My Docs"]);
         assert_eq!(matching(names, "").len(), 4);
     }
 

@@ -647,7 +647,7 @@ fn the_region_names_stay_apart_and_in_the_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn fields_and_selection_buttons_move_between_bars(cx: &mut TestAppContext) {
     let (_, view, cx) = open(cx);
-    assert!(!drawn(cx, "sel-copy-path"));
+    assert!(over(cx, "pane-row", "sel-copy-path"));
     edit(cx);
     drag(cx, "layout-piece-address", "layout-piece-search");
     drag(cx, "layout-piece-search", "layout-piece-up");
@@ -659,7 +659,7 @@ fn fields_and_selection_buttons_move_between_bars(cx: &mut TestAppContext) {
         [Item::CopyPath, Item::Address, Item::Operations]
     );
     assert_eq!(rows.pane[0], Item::Search);
-    assert!(!drawn(cx, "sel-copy-path"));
+    assert!(over(cx, "arranged-toolbar", "sel-copy-path"));
     select_one(cx, &view);
     assert!(over(cx, "arranged-toolbar", "sel-copy-path"));
     assert!(over(cx, "pane-row", "filter-box"));

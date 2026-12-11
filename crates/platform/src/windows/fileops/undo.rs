@@ -36,6 +36,14 @@ pub fn undo_tracked(
     owner: Option<WindowRef>,
     progress: &std::sync::Arc<crate::types::OpProgress>,
 ) -> Result<OpOutcome, PlatformError> {
+    if let Undo::RestoreNames(transfer, originals) = undo {
+        let result = undo_tracked(transfer, owner, progress)?;
+        return if result == OpOutcome::Done {
+            undo_tracked(&Undo::PutBack(originals.clone()), owner, progress)
+        } else {
+            Ok(result)
+        };
+    }
     let recorder: IFileOperationProgressSink = Recorder {
         done: std::cell::RefCell::new(Vec::new()),
         progress: Some(Arc::clone(progress)),
@@ -43,13 +51,13 @@ pub fn undo_tracked(
         // Undoing a copy recycles the copies: count those like any recycle.
         top: match undo {
             Undo::Remove(paths) => Some(TopItems::new(paths, &[])),
-            Undo::PutBack(_) => None,
+            Undo::PutBack(_) | Undo::RestoreNames(..) => None,
         },
         // Putting items back asks nothing (`undo_with`): one whose old name is taken now stays
         // where it is, reported, and nothing there is replaced.
         guard: match undo {
             Undo::PutBack(_) => Some(Guard::new(Vec::new())),
-            Undo::Remove(_) => None,
+            Undo::Remove(_) | Undo::RestoreNames(..) => None,
         },
     }
     .into();
@@ -76,6 +84,14 @@ fn undo_with(
     sink: Option<&IFileOperationProgressSink>,
 ) -> Result<OpOutcome, PlatformError> {
     match undo {
+        Undo::RestoreNames(transfer, originals) => {
+            let result = undo_with(transfer, owner, silent, sink)?;
+            if result == OpOutcome::Done {
+                undo_with(&Undo::PutBack(originals.clone()), owner, silent, sink)
+            } else {
+                Ok(result)
+            }
+        }
         // Created items already gone count as undone.
         Undo::Remove(paths) => run(
             &FileOp::Delete {

@@ -38,6 +38,18 @@ mod perform;
 )]
 mod recorder;
 mod recycle_bin;
+/// Renames within a directory without replacing a file created there concurrently.
+pub fn rename_without_replacing(
+    from: &std::path::Path,
+    to: &std::path::Path,
+) -> std::io::Result<()> {
+    super::fast_move::move_one(
+        &arke_core::path::verbatim(from),
+        &arke_core::path::verbatim(to),
+    )
+    .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xffff))
+}
+
 #[cfg(test)]
 mod tests;
 mod undo;

@@ -25,6 +25,8 @@ use crate::shell::{
 };
 use crate::text_input::{InputEvent, TextInput};
 
+mod conflict_names;
+
 actions!(
     explorer,
     [
@@ -645,7 +647,7 @@ impl JobEnv {
             }
             Err(outcome) => return (Ok(outcome), None, false, None, None),
         };
-        let (result, undo) = self.shell.file_op_settled(&settled, self.owner, progress);
+        let (result, undo) = self.transfer_with_names(&settled, progress, false);
         let result = self.verified(&settled, remote, result, undo.as_ref(), progress);
         // Looked into only when items failed: nothing more to do otherwise.
         let lossy = match &result {
@@ -669,7 +671,7 @@ impl JobEnv {
             && !remote
             && matches!(settled.op, FileOp::Copy { .. })
             && matches!(result, Ok(OpOutcome::Done))
-            && let Some(Undo::Remove(created)) = undo
+            && let Some(Undo::Remove(created)) = undo.map(Undo::transfer)
             && let Err(failed) = verify_copies(settled_copies(settled, created), progress)
         {
             return Err(failed);
@@ -691,7 +693,7 @@ impl JobEnv {
                 Err(outcome) => return (Ok(outcome), None),
             };
             let remote = paths.iter().any(|p| arke_core::remote::is_remote(p));
-            let (result, undo) = self.shell.file_op_settled(settled, self.owner, progress);
+            let (result, undo) = self.transfer_with_names(settled, progress, false);
             let result = self.verified(settled, remote, result, undo.as_ref(), progress);
             (result, undo)
         }))
@@ -721,7 +723,7 @@ impl JobEnv {
             } else {
                 SettledOp::plain(op.clone())
             };
-            let result = self.shell.file_op_elevated(&settled, self.owner, progress);
+            let (result, _) = self.transfer_with_names(&settled, progress, true);
             (result, Some(landed(&settled)))
         }))
         .unwrap_or_else(|_| (Err(job_crashed()), None))
@@ -822,15 +824,21 @@ fn move_virtual_drop(
     follow.handed_off = handed_off;
     // Undone like a copy: what arrived is removed (to the Recycle Bin), not put back in the
     // temp folder.
-    follow.undo = undo.map(|undo| match undo {
-        Undo::PutBack(items) => Undo::Remove(
-            items
-                .into_iter()
-                .map(|item| PathBuf::from(item.now))
-                .collect(),
-        ),
-        removed @ Undo::Remove(_) => removed,
-    });
+    fn undo_virtual(undo: Undo) -> Undo {
+        match undo {
+            Undo::PutBack(items) => Undo::Remove(
+                items
+                    .into_iter()
+                    .map(|item| PathBuf::from(item.now))
+                    .collect(),
+            ),
+            removed @ Undo::Remove(_) => removed,
+            Undo::RestoreNames(transfer, originals) => {
+                Undo::RestoreNames(Box::new(undo_virtual(*transfer)), originals)
+            }
+        }
+    }
+    follow.undo = undo.map(undo_virtual);
     match (result, extracted.failed) {
         (Ok(OpOutcome::Done), Some(failed)) => Err(failed.into()),
         (result, _) => result,
@@ -2565,9 +2573,10 @@ impl Explorer {
             cx.notify();
             return;
         };
-        let select: Vec<Arc<str>> = match &entry.undo {
-            Undo::PutBack(items) => items.iter().map(|i| Arc::from(i.name.as_str())).collect(),
-            Undo::Remove(_) => Vec::new(),
+        let select: Vec<Arc<str>> = if let Undo::PutBack(items) = entry.undo.transfer() {
+            items.iter().map(|i| Arc::from(i.name.as_str())).collect()
+        } else {
+            Vec::new()
         };
         let follow = OpFollowUp {
             dest: entry.undo.target_dir().map(Path::to_path_buf),
@@ -3103,6 +3112,7 @@ fn split_by_recycle_bin(
 /// First name and item count of an undo, for the progress center title.
 fn undo_subject(undo: &Undo) -> Option<(String, usize)> {
     let first = match undo {
+        Undo::RestoreNames(transfer, _) => return undo_subject(transfer),
         Undo::PutBack(items) => items.first().map(|i| i.name.clone()),
         Undo::Remove(paths) => paths
             .first()

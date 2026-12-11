@@ -15,6 +15,18 @@ pub(crate) use menu_handler::{
     COMMAND_OWNER, HandlerKind, MenuHandler, SEND_TO, VERB_OWNER, item_kind_known, kind_matches,
 };
 
+/// Windows' New and Open with labels, regardless of the language selected in Arke.
+pub(crate) fn system_cascade_labels() -> &'static [String; 2] {
+    static LABELS: std::sync::OnceLock<[String; 2]> = std::sync::OnceLock::new();
+    LABELS.get_or_init(|| {
+        let locale = crate::platform::sys::system_display_locale().unwrap_or("en");
+        [
+            t!("menu.new", locale = locale).into_owned(),
+            t!("menu.open_with_menu", locale = locale).into_owned(),
+        ]
+    })
+}
+
 // What platform calls fail with (`platform/error.rs`); [`ShellError`] has the text for it.
 pub(crate) use crate::platform::error::{EjectError, NetError, PlatformError};
 
@@ -610,9 +622,12 @@ pub(crate) enum KnownFolder {
 /// (a move or recycle cancelled halfway redoes only the items it reached). `None` for operations
 /// that can't be redone (permanent delete).
 pub(crate) fn redo_of(op: &FileOp, undo: &Undo) -> Option<FileOp> {
+    if let Undo::RestoreNames(transfer, _) = undo {
+        return redo_of(op, transfer);
+    }
     let done: Vec<PathBuf> = match undo {
         Undo::PutBack(items) => items.iter().map(|i| i.parent.join(&i.name)).collect(),
-        Undo::Remove(_) => Vec::new(),
+        Undo::Remove(_) | Undo::RestoreNames(..) => Vec::new(),
     };
     let reached = |sources: &[PathBuf]| -> Vec<PathBuf> {
         let kept: Vec<PathBuf> = sources
@@ -654,7 +669,7 @@ pub(crate) fn redo_of(op: &FileOp, undo: &Undo) -> Option<FileOp> {
         FileOp::Copy { sources, dest } => {
             let made: Vec<&std::ffi::OsStr> = match undo {
                 Undo::Remove(paths) => paths.iter().filter_map(|p| p.file_name()).collect(),
-                Undo::PutBack(_) => Vec::new(),
+                Undo::PutBack(_) | Undo::RestoreNames(..) => Vec::new(),
             };
             let kept: Vec<PathBuf> = sources
                 .iter()
@@ -805,6 +820,10 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn expand_env(&self, input: &str) -> String;
     /// Local time for display. Pure.
     fn format_time(&self, time: SystemTime) -> String;
+    /// Local modification time with seconds for comparing files.
+    fn format_time_seconds(&self, time: SystemTime) -> String {
+        self.format_time(time)
+    }
     /// Short time for list columns: time only for today and yesterday, month and day this year, full date otherwise. Pure.
     fn format_time_short(&self, time: SystemTime) -> String {
         self.format_time(time)
@@ -834,6 +853,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = progress;
         self.file_op_undoable(op, owner)
     }
+    /// Rename within a directory, failing if another item already occupies the new name.
+    fn rename_without_replacing(&self, _from: &Path, _to: &Path) -> Result<(), ShellError> {
+        Err(ShellError::Unsupported)
+    }
+
     /// Runs a copy or move whose name conflicts Arke has settled with the user (`explorer/conflicts.rs`): every
     /// item lands where `op` says, nothing asks, and a target taken by anything the user didn't choose to replace
     /// is refused and reported (`FailReason::NameTaken`), never written over. Otherwise as `file_op_tracked`.

@@ -800,8 +800,9 @@ impl Explorer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let show = !self.display.show_hidden;
-        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.show_hidden = show, cx));
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| super::toolbar::ViewSwitch::ShowHidden.flip(st), cx);
+        });
     }
 
     /// The "Show or hide file name extensions" command (#880): flips the setting the view

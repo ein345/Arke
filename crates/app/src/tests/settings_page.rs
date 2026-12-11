@@ -2,6 +2,64 @@
 
 use super::*;
 
+/// Edit through the settings page, including switching modes and restoring the numeric default.
+#[gpui::test]
+fn numeric_tab_widths_are_saved_separately(cx: &mut TestAppContext) {
+    use crate::settings::{DEFAULT_TAB_WIDTH, TabWidthMode};
+    use gpui::{Focusable as _, Modifiers, px, size};
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\s", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\s");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "folder", loaded(r"C:\s"));
+    cx.simulate_resize(size(px(1400.), px(1050.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.page_tabs_windows"));
+    let choose = |cx: &mut VisualTestContext, keys| {
+        click_drawn_with(cx, "tab-width-mode", Modifiers::none());
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    };
+    let edit = |cx: &mut VisualTestContext, text: &str, key| {
+        // The native dropdown has its own window. A real click reactivates the settings window.
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let maximum = settings(cx).tab_width_mode == TabWidthMode::Automatic;
+        let input = read_settings(&ws, cx, |p, _| p.tab_width_input_for_test(maximum)).unwrap();
+        click_drawn_with(cx, "tab-width-input", Modifiers::none());
+        assert!(
+            cx.update(|window, cx| input.focus_handle(cx).is_focused(window)),
+            "click focuses the width field"
+        );
+        cx.simulate_keystrokes("ctrl-a");
+        if text.is_empty() {
+            cx.simulate_keystrokes("backspace");
+        } else {
+            cx.simulate_input(text);
+        }
+        assert_eq!(input.read_with(cx, |i, _| i.text().to_owned()), text);
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+    };
+    choose(cx, "down enter");
+    assert_eq!(settings(cx).tab_width_mode, TabWidthMode::Uniform);
+    edit(cx, "175", "enter");
+    assert_eq!(settings(cx).tab_width, 175);
+    edit(cx, "99", "escape");
+    assert_eq!(settings(cx).tab_width, 175);
+    edit(cx, "180", "tab");
+    assert_eq!(settings(cx).tab_width, 180);
+    choose(cx, "down enter");
+    assert_eq!(settings(cx).tab_width_mode, TabWidthMode::Automatic);
+    edit(cx, "330", "enter");
+    assert_eq!(settings(cx).tab_max_width, 330);
+    choose(cx, "up enter");
+    edit(cx, "", "enter");
+    assert_eq!(settings(cx).tab_width, DEFAULT_TAB_WIDTH);
+    assert_eq!(settings(cx).tab_max_width, 330);
+}
+
 /// Accent hex field: shows the current color, applies only complete codes, and follows changes
 /// made elsewhere. The actual color is process-wide and other tests run concurrently, so only the
 /// setting is checked here; conversion is tested in theme.
@@ -683,4 +741,22 @@ fn the_drag_default_dropdown_shows_and_changes_the_setting(cx: &mut TestAppConte
         None,
         "Enter closes the list"
     );
+}
+
+#[gpui::test]
+fn file_conflict_mode_defaults_to_the_list_and_can_be_switched_back(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![]);
+    let (_, cx) = setup_workspace(cx, fs, r"C:\o");
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1600.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.page_file_ops"));
+    assert!(!settings(cx).individual_conflicts);
+    click_drawn(cx, "conflict-mode");
+    cx.simulate_keystrokes("down enter");
+    assert!(settings(cx).individual_conflicts);
+    click_drawn(cx, "conflict-mode");
+    cx.simulate_keystrokes("up enter");
+    assert!(!settings(cx).individual_conflicts);
 }

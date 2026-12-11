@@ -702,10 +702,9 @@ fn select_one(cx: &mut VisualTestContext, view: &Entity<Explorer>) {
 }
 
 /// One item's buttons, in the order they move into "⋯".
-const ONE_ITEM_BUTTONS: [&str; 6] = [
+const ONE_ITEM_BUTTONS: [&str; 5] = [
     "sel-open",
     "sel-rename",
-    "sel-copy-path",
     "sel-cut",
     "sel-copy",
     "sel-delete",
@@ -739,6 +738,10 @@ fn the_buttons_fold_by_the_width_alone(cx: &mut TestAppContext) {
         select_one(cx, &view);
         let deep = row_drawn(cx);
         let drawn = ONE_ITEM_BUTTONS.map(|id| cx.debug_bounds(id).is_some());
+        assert!(
+            cx.debug_bounds("sel-copy-path").is_some(),
+            "{width}: Copy path stays visible"
+        );
         let more = cx.debug_bounds("sel-more").is_some();
         let sort = cx.debug_bounds("sort-options").is_some();
         let switcher = cx.debug_bounds("view-switcher").is_some();
@@ -1229,7 +1232,10 @@ fn a_narrow_pane_folds_the_selection_actions_into_a_menu(cx: &mut TestAppContext
     );
     assert!(folded(cx), "folded");
     let actions = bounds(cx, "selection-actions");
-    assert!(actions.size.width < px(100.), "only ⋯: {actions:?}");
+    assert!(
+        actions.size.width < px(100.),
+        "Copy path and ⋯: {actions:?}"
+    );
     // The status rows a screen reader finds, the left pane's first.
     let rows = super::status_chip::status_rows(cx);
     assert_eq!(rows.len(), 2, "a row per pane: {rows:?}");
@@ -1340,6 +1346,45 @@ fn hover_for_tooltip(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(800));
     settle(cx);
+}
+
+#[gpui::test]
+fn pane_action_tooltips_follow_the_shortcuts(cx: &mut TestAppContext) {
+    let (_, view, cx) = open_deep(cx, 1800.);
+    screen::connect(cx);
+    let expect_tip = |cx: &mut VisualTestContext, id, label: &str| {
+        cx.simulate_mouse_move(point(px(600.), px(500.)), None, Modifiers::none());
+        settle(cx);
+        let at = bounds(cx, id).center();
+        hover_for_tooltip(cx, at);
+        assert_eq!(screen::Screen::read(cx).labels("Tooltip"), [label], "{id}");
+    };
+    expect_tip(cx, "sel-copy-path", "Copy path (Ctrl+Shift+C)");
+    select_one(cx, &view);
+    for (id, tip) in [
+        ("sel-copy", "Copy (Ctrl+C)"),
+        ("sel-cut", "Cut (Ctrl+X)"),
+        ("sel-rename", "Rename (F2)"),
+        ("sel-copy-path", "Copy path (Ctrl+Shift+C)"),
+    ] {
+        expect_tip(cx, id, tip);
+    }
+    for (keys, tip) in [
+        (vec!["alt-f9".to_string()], "Copy path (Alt+F9)"),
+        (vec![], "Copy path"),
+    ] {
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(
+                    |s| {
+                        s.shortcuts.insert("copy_as_path".into(), keys);
+                    },
+                    cx,
+                );
+            });
+        });
+        expect_tip(cx, "sel-copy-path", tip);
+    }
 }
 
 /// #246: a tooltip at the mouse starts below the pointer's arrow, not at its tip, so the arrow

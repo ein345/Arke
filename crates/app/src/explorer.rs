@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arke_core::{
-    DirModel, DirService, Entry, Fs, Gen, History, IoEvent, ListTiming, NavKind, NavPage,
-    SearchResults, SearchService, Selection, SortSpec, TypeAhead,
+    DirModel, DirService, Fs, Gen, History, IoEvent, ListTiming, NavKind, NavPage, SearchResults,
+    SearchService, Selection, SortSpec, TypeAhead,
 };
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, Pixels, ScrollStrategy,
@@ -34,6 +34,7 @@ mod confirm;
 mod conflict_dialog;
 mod conflicts;
 mod details;
+pub(crate) use details::text_width;
 mod dimensions;
 mod dnd;
 // The shared drop policy: every place that takes drops asks it (through `dnd.rs`).
@@ -459,13 +460,6 @@ pub(crate) enum AppEvent {
     LinkTargets {
         generation: Gen,
         found: Vec<(Arc<str>, Option<PathBuf>)>,
-    },
-    /// Path bar: folders for a breadcrumb dropdown or autocomplete.
-    PathFolders {
-        request: u64,
-        dir: PathBuf,
-        /// Every folder, hidden ones included; consumers apply the hidden rules.
-        folders: Vec<Entry>,
     },
     /// Listing or change for a folder expanded in the Details view tree (`explorer/tree.rs`).
     Tree {
@@ -1011,7 +1005,7 @@ pub(crate) struct Explorer {
     pub(crate) properties_ask: Vec<ops::PropertiesAsk>,
     /// Subfolder sizes, computed in the background.
     folder_sizes: sizes::FolderSizes,
-    /// The folder's own size in the status row, once the item count was clicked (#775).
+    /// The folder's own size in the status row.
     status_total: status_total::StatusTotal,
     /// The selection's totals, kept until the list or the selection changes
     /// (`selection_totals.rs`).
@@ -1207,7 +1201,10 @@ impl Explorer {
     ) -> Self {
         let (events_tx, dir_service, search, event_loop) = Self::start_services(&services, cx);
 
-        let path_input = cx.new(|cx| TextInput::new(t!("path.placeholder").to_string(), cx));
+        let path_input = cx.new(|cx| {
+            TextInput::new(t!("path.placeholder").to_string(), cx)
+                .with_completion_separators(&["/", "\\"], "/")
+        });
         let input_focus = path_input.read(cx).focus_handle(cx);
         let filter_input = cx.new(|cx| TextInput::new(t!("filter.placeholder").to_string(), cx));
         // Thumbnail and system icon cache is shared app-wide; repaint when new images load.

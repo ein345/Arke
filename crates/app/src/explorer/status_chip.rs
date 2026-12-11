@@ -10,8 +10,8 @@
 //!   the paper's rounded bottom corners stay as they are.
 //! - The size is what the selection's totals already know (`selection_totals.rs`): files, and
 //!   folders once their size has been computed; nothing is computed for it.
-//! - A click on the item count shows the folder's own size after it (`status_total.rs`, #775),
-//!   another click hides it again.
+//! - The folder's size follows its item count (`status_total.rs`). Clicking the count toggles
+//!   hidden items, just like Ctrl+H.
 //! - Settings › Browsing hides it and the list takes the room. Screen readers still find
 //!   the counts then, in a status line of no size.
 
@@ -19,7 +19,7 @@ use arke_core::format::{format_count, format_size};
 use gpui::{AnyElement, App, ClickEvent, Context, div, prelude::*};
 use rust_i18n::t;
 
-use super::Explorer;
+use super::{Explorer, ToggleHidden};
 use crate::a11y::A11yExt as _;
 use crate::theme;
 
@@ -33,7 +33,6 @@ impl Explorer {
         if self.failed.is_some() || blank_disc {
             return None;
         }
-        // The folder's size follows the count once it was asked for (`status_total.rs`).
         let mut parts = self.info_parts(cx);
         parts.extend(self.status_total_parts());
         let info = parts.join(" · ");
@@ -92,17 +91,6 @@ impl Explorer {
             return None;
         }
         let (info, selection) = texts.unwrap_or_default();
-        // A click on the count shows or hides the folder's size; the tooltip says so.
-        let toggle = self.status_total_available().then(|| {
-            (
-                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_status_total(cx)),
-                if self.status_total_shown() {
-                    t!("info.size_hide")
-                } else {
-                    t!("info.size_show")
-                },
-            )
-        });
         Some(
             div()
                 .id("status-row")
@@ -126,9 +114,16 @@ impl Explorer {
                             .debug_selector(|| "status-row-info".to_owned())
                             .min_w_0()
                             .truncate()
-                            .when_some(toggle, |d, (on_click, hint)| {
+                            .when(self.status_total_available(), |d| {
+                                let hint = crate::commands::action_tip(
+                                    t!("settings.show_hidden").into(),
+                                    &ToggleHidden,
+                                    cx,
+                                );
                                 d.cursor_pointer()
-                                    .on_click(on_click)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.toggle_hidden(&ToggleHidden, window, cx);
+                                    }))
                                     .tooltip(crate::workspace::tooltip(hint))
                             })
                             .child(info),

@@ -276,7 +276,7 @@ where
     let (out_tx, writer) = start_writer(output);
     let send_reply = reply_sender(out_tx.clone());
     let (tx, rx) = flume::unbounded::<HostRequest>();
-    start_reader(input, tx, send_reply.clone());
+    let reader = start_reader(input, tx, send_reply.clone());
     let watch = watch_whole_reads(send_reply.clone());
     // A request that came before warming up was done: served first.
     let mut first = warm.then(|| warm_and_say_so(&rx, &send_reply)).flatten();
@@ -362,12 +362,16 @@ where
             send_reply(&reply);
         }
     }
+    // The reader drops its request sender on exit. It may have run a command on a part's STA.
+    let invoked_part = reader
+        .and_then(|thread| thread.join().ok())
+        .unwrap_or(false);
     // Write what is queued, then stop the writer (extension threads still running are dropped).
     let _ = out_tx.send(None);
     if let Some(writer) = writer {
         let _ = writer.join();
     }
-    if !invoked {
+    if !invoked && !invoked_part {
         return;
     }
     let step = Duration::from_millis(500);
@@ -458,10 +462,11 @@ fn start_reader<R: BufRead + Send + 'static>(
     input: R,
     tx: flume::Sender<HostRequest>,
     send_reply: impl Fn(&HostReply) + Clone + Send + 'static,
-) {
-    let _ = std::thread::Builder::new()
+) -> Option<std::thread::JoinHandle<bool>> {
+    std::thread::Builder::new()
         .name("shell-host-in".into())
         .spawn(move || {
+            let mut invoked = false;
             for line in input.lines() {
                 let Ok(line) = line else { break };
                 let Ok(request) = serde_json::from_str::<HostRequest>(&line) else {
@@ -472,6 +477,26 @@ fn start_reader<R: BufRead + Send + 'static>(
                     // A spare taking over, even while it is still warming up.
                     spare::take_over();
                     idle::asked();
+                }
+                // Invocation retires this host. A command that already has its own STA can run
+                // immediately, even while the request loop is inside another extension.
+                if let HostRequest::Invoke {
+                    id,
+                    session,
+                    item,
+                    client_point,
+                    owner,
+                } = request
+                    && let Some(result) = crate::platform::context_menu::invoke_part(
+                        session,
+                        item,
+                        client_point,
+                        owner,
+                    )
+                {
+                    invoked = true;
+                    send_reply(&host_reply(id, result.map(|()| Reply::Invoked)));
+                    continue;
                 }
                 match request {
                     HostRequest::Handlers { .. }
@@ -489,7 +514,9 @@ fn start_reader<R: BufRead + Send + 'static>(
                     }
                 }
             }
-        });
+            invoked
+        })
+        .ok()
 }
 
 /// Answers a request about single extensions on a thread of its own.
@@ -575,10 +602,17 @@ fn read_menu(
     background: bool,
     extended: bool,
     defer: &[String],
-) -> Result<Reply, String> {
-    crate::platform::context_menu::query_timed(paths, background, extended, defer)
-        .map(|(menu, timing)| Reply::Menu { menu, timing })
-        .map_err(|e| e.to_string())
+) -> Result<(ShellMenu, ReadTiming), crate::shell::PlatformError> {
+    // The first read of New and Open with can spend seconds enumerating templates or apps.
+    // Keep their live submenu handles and fill them on opening, including on a cold host.
+    let on_open = crate::shell::system_cascade_labels();
+    let deferred: Vec<_> = defer.iter().chain(on_open).cloned().collect();
+    crate::platform::context_menu::query_timed(paths, background, extended, &deferred).map(
+        |(mut menu, timing)| {
+            menu.filling.retain(|(_, label)| !on_open.contains(label));
+            (menu, timing)
+        },
+    )
 }
 
 /// [`read_menu`], with the watch told ([`watch_whole_reads`]).
@@ -592,7 +626,8 @@ fn read_watched(
     let _ = watch.send(true);
     let read = read_menu(paths, background, extended, defer);
     let _ = watch.send(false);
-    read
+    read.map(|(menu, timing)| Reply::Menu { menu, timing })
+        .map_err(|e| e.to_string())
 }
 
 /// A spare warms up ([`warm_up`]), says it has ([`WARM_REPLY`]) and gives its memory back;
@@ -631,9 +666,7 @@ fn warm_up(rx: &flume::Receiver<HostRequest>) -> Option<HostRequest> {
         if !rx.is_empty() {
             return None;
         }
-        if let Ok(menu) =
-            crate::platform::context_menu::query(std::slice::from_ref(path), *background, false)
-        {
+        if let Ok((menu, _)) = read_menu(std::slice::from_ref(path), *background, false, &[]) {
             crate::platform::context_menu::release(menu.session);
         }
     }
@@ -1585,7 +1618,8 @@ pub(crate) fn query(
     extended: bool,
 ) -> Result<ShellMenu, ShellError> {
     if !isolated() {
-        return crate::platform::context_menu::query(paths, background, extended)
+        return read_menu(paths, background, extended, &[])
+            .map(|(menu, _)| menu)
             .map_err(ShellError::from);
     }
     query_host(paths, background, extended)

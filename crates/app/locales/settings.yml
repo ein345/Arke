@@ -1434,6 +1434,72 @@ settings.layout_show:
   ru: "Показывать"
   fr: "Afficher"
   ko: "표시"
+settings.tab_width_mode:
+  en: Horizontal tab width
+  zh-TW: 水平分頁寬度
+  zh-CN: 横向标签宽度
+  de: Breite horizontaler Tabs
+  es: Anchura de las pestañas horizontales
+  pt-BR: Largura das abas horizontais
+  ja: 横型タブの幅
+  ru: Ширина горизонтальных вкладок
+  fr: Largeur des onglets horizontaux
+  ko: 가로 탭 너비
+settings.tab_width_default:
+  en: Default layout
+  zh-TW: 預設配置
+  zh-CN: 默认布局
+  de: Standardlayout
+  es: Diseño predeterminado
+  pt-BR: Layout padrão
+  ja: 既定のレイアウト
+  ru: Стандартная компоновка
+  fr: Disposition par défaut
+  ko: 기본 레이아웃
+settings.tab_width_uniform:
+  en: Uniform tab width
+  zh-TW: 統一分頁寬度
+  zh-CN: 统一标签宽度
+  de: Einheitliche Tabbreite
+  es: Anchura uniforme
+  pt-BR: Largura uniforme
+  ja: タブの幅を統一
+  ru: Одинаковая ширина
+  fr: Largeur uniforme
+  ko: 동일한 탭 너비
+settings.tab_width_auto:
+  en: Fit to title
+  zh-TW: 自動調整寬度
+  zh-CN: 自动调整宽度
+  de: An Titel anpassen
+  es: Ajustar al título
+  pt-BR: Ajustar ao título
+  ja: タイトルに合わせる
+  ru: По длине названия
+  fr: Ajuster au titre
+  ko: 제목에 맞춤
+settings.tab_width:
+  en: Tab width (px)
+  zh-TW: 分頁寬度（像素）
+  zh-CN: 标签宽度（像素）
+  de: Tabbreite (px)
+  es: Anchura de pestaña (px)
+  pt-BR: Largura da aba (px)
+  ja: タブの幅（px）
+  ru: Ширина вкладки (пикс.)
+  fr: Largeur des onglets (px)
+  ko: 탭 너비(px)
+settings.tab_max_width:
+  en: Maximum tab width (px)
+  zh-TW: 分頁最大寬度（像素）
+  zh-CN: 标签最大宽度（像素）
+  de: Maximale Tabbreite (px)
+  es: Anchura máxima de pestaña (px)
+  pt-BR: Largura máxima da aba (px)
+  ja: タブの最大幅（px）
+  ru: Максимальная ширина вкладки (пикс.)
+  fr: Largeur maximale des onglets (px)
+  ko: 최대 탭 너비(px)
 settings.tabs:
   en: "Tab position"
   zh-TW: "分頁位置"
@@ -4453,3 +4519,36 @@ settings.reset_undo:
   ru: "Отменить"
   fr: "Annuler"
   ko: "실행 취소"
+settings.conflict_mode:
+  en: "When names conflict"
+  zh-CN: "同名文件处理方式"
+  zh-TW: "同名檔案處理方式"
+  de: "Bei Namenskonflikten"
+  es: "Si hay nombres duplicados"
+  pt-BR: "Quando houver nomes iguais"
+  ja: "同名ファイルの処理"
+  ru: "При совпадении имён"
+  fr: "En cas de conflit de noms"
+  ko: "이름이 겹칠 때"
+settings.conflicts_batch:
+  en: "Review in a list"
+  zh-CN: "批量列表"
+  zh-TW: "批次清單"
+  de: "Als Liste prüfen"
+  es: "Revisar en una lista"
+  pt-BR: "Revisar em lista"
+  ja: "一覧で確認"
+  ru: "Общий список"
+  fr: "Examiner en liste"
+  ko: "목록으로 확인"
+settings.conflicts_individual:
+  en: "Confirm one at a time"
+  zh-CN: "逐个确认"
+  zh-TW: "逐一確認"
+  de: "Einzeln bestätigen"
+  es: "Confirmar uno por uno"
+  pt-BR: "Confirmar um por vez"
+  ja: "個別に確認"
+  ru: "Подтверждать по одному"
+  fr: "Confirmer un par un"
+  ko: "하나씩 확인"

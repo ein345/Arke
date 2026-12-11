@@ -914,7 +914,7 @@ fn text_cell(col: Col, text: impl Into<SharedString>) -> AnyElement {
 }
 
 /// Width of `text` drawn in the UI font at `size` and `weight`.
-pub(super) fn text_width(
+pub(crate) fn text_width(
     window: &Window,
     text: &str,
     size: Pixels,

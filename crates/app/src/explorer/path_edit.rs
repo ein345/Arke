@@ -50,7 +50,7 @@ impl Explorer {
         match event {
             InputEvent::Confirm => self.confirm_path(window, cx),
             InputEvent::Cancel => self.stop_edit_path(window, cx),
-            InputEvent::Changed => self.refresh_suggestions(cx),
+            InputEvent::Changed => self.path_input_changed(window, cx),
         }
     }
 
@@ -146,10 +146,9 @@ impl Explorer {
     }
 
     pub(super) fn confirm_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // An autocomplete item was picked with the arrow keys: go there.
-        if let Some(target) = self.chosen_suggestion() {
+        if let Some((target, directory)) = self.chosen_suggestion() {
             self.stop_edit_path(window, cx);
-            self.open_from_path_bar(target, cx);
+            self.open_path_match(target, directory, cx);
             return;
         }
         let text = self.path_bar.input.read(cx).text().to_owned();
