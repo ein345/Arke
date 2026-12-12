@@ -219,11 +219,10 @@ fn path_bar_previews_the_first_match_and_accepts_both_separators(cx: &mut TestAp
         assert_eq!(text(cx), "D:/Software/README.md/");
         assert_eq!(selected(cx), "");
         cx.simulate_keystrokes("enter");
-        wait_until(cx, &view, "opened and selected the file", |v| {
-            selected_name(v).as_deref() == Some("README.md")
-                && shell.opened.lock().as_slice() == [PathBuf::from(r"D:\Software\README.md")]
+        wait_until(cx, &view, "located the file", |v| {
+            loaded(r"D:\Software")(v) && selected_name(v).as_deref() == Some("README.md")
         });
-        shell.opened.lock().clear();
+        assert!(shell.opened.lock().is_empty());
     }
 }
 
@@ -265,10 +264,10 @@ fn clicking_a_path_suggestion_fills_the_editor_and_keeps_typing_focus(cx: &mut T
     assert!(editing_path(cx));
     assert!(shell.opened.lock().is_empty());
     cx.simulate_keystrokes("enter");
-    wait_until(cx, &view, "Enter opens clicked file", |v| {
-        selected_name(v).as_deref() == Some("readme.txt")
-            && shell.opened.lock().as_slice() == [PathBuf::from(r"C:\work\Software\readme.txt")]
+    wait_until(cx, &view, "Enter locates the clicked file", |v| {
+        loaded(r"C:\work\Software")(v) && selected_name(v).as_deref() == Some("readme.txt")
     });
+    assert!(shell.opened.lock().is_empty());
 }
 
 #[gpui::test]
@@ -644,10 +643,10 @@ fn home_has_the_path_bar(cx: &mut TestAppContext) {
 }
 
 /// A full path to a file typed or pasted in the path bar (with the quotes "Copy as path" adds)
-/// opens the file with its default app and shows its folder with it selected, like Explorer.
+/// selects the file in its folder.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn path_bar_file_path_opens_file_and_selects_it(cx: &mut TestAppContext) {
+fn path_bar_file_path_selects_it_without_launching(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\home", 1);
     let name = "Quarterly Review — 11月專案.docx";
@@ -672,8 +671,7 @@ fn path_bar_file_path_opens_file_and_selects_it(cx: &mut TestAppContext) {
     wait_until(cx, &view, "the file selected", |v| {
         selected_name(v).as_deref() == Some(name)
     });
-    wait_shell("file opened", || !shell.opened.lock().is_empty());
-    assert_eq!(*shell.opened.lock(), [target]);
+    assert!(shell.opened.lock().is_empty());
     view.update(cx, |v, _| {
         assert!(v.error.is_none() && v.failed.is_none(), "not an error");
         assert!(
@@ -687,4 +685,71 @@ fn path_bar_file_path_opens_file_and_selects_it(cx: &mut TestAppContext) {
             Some(Path::new(r"C:\home"))
         );
     });
+}
+
+#[gpui::test]
+fn path_bar_locates_an_executable_before_suggestions_arrive(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let name = "DOpus13.20-Licensed-Setup.exe";
+    fs.insert_dir(
+        r"D:\dopus_test\out",
+        vec![file(name, 1), file("other.txt", 1)],
+    );
+    fs.insert_many(r"C:\home", 0);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\home");
+    wait_until(cx, &view, "home folder", loaded(r"C:\home"));
+    // Set the editor text without populating suggestions, just as for an immediate paste + Enter.
+    let submit = |cx: &mut VisualTestContext, text: &str| {
+        cx.dispatch_action(FocusPathBar);
+        let input = view.update(cx, |v, _| v.path_input_for_test());
+        input.update(cx, |i, cx| i.set_text(text.to_owned(), cx));
+        cx.simulate_keystrokes("enter");
+    };
+    submit(cx, &format!(r#""D:\dopus_test\out\{name}""#));
+    wait_until(cx, &view, "selected executable", |v| {
+        loaded(r"D:\dopus_test\out")(v) && selected_names(v) == [name]
+    });
+    cx.simulate_keystrokes("end");
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["other.txt"]);
+    submit(cx, name);
+    wait_until(cx, &view, "selected by filename", |v| {
+        selected_names(v) == [name]
+    });
+    assert!(shell.opened.lock().is_empty());
+    assert!(shell.ran.lock().is_empty());
+}
+
+#[gpui::test]
+fn home_path_bar_locates_a_file_in_the_same_tab(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\start", 0);
+    fs.insert_dir(r"D:\out", vec![file("setup.exe", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\start");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "start folder", loaded(r"C:\start"));
+    open_home(cx, false);
+    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_input(r"D:\out\setup.exe");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "file located from Home", |v| {
+        loaded(r"D:\out")(v) && selected_names(v) == ["setup.exe"]
+    });
+    assert!(shown_page(cx).is_none());
+    assert!(shell.opened.lock().is_empty());
+}
+
+#[gpui::test]
+fn a_file_opened_at_startup_still_launches(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\work", vec![file("readme.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let path = r"C:\work\readme.txt";
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), path);
+    wait_until(cx, &view, "file located on startup", |v| {
+        loaded(r"C:\work")(v) && selected_names(v) == ["readme.txt"]
+    });
+    wait_shell("file opened on startup", || !shell.opened.lock().is_empty());
+    assert_eq!(shell.opened.lock().as_slice(), [PathBuf::from(path)]);
 }

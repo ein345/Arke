@@ -412,14 +412,20 @@ impl Workspace {
         &mut self,
         source: &Entity<crate::explorer::Explorer>,
         path: &std::path::Path,
+        known_file: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.home_open() && self.active_view().entity_id() == source.entity_id() {
-            self.run_home_event(&HomeEvent::OpenFolder(path.to_path_buf()), window, cx);
+            if known_file {
+                self.run_home_event(&HomeEvent::Reveal(path.to_path_buf()), window, cx);
+            } else {
+                self.run_home_event(&HomeEvent::OpenFolder(path.to_path_buf()), window, cx);
+                self.active_view()
+                    .update(cx, |e, _| e.reveal_file_on_arrival(path));
+            }
         } else {
-            let path = path.to_path_buf();
-            source.update(cx, |e, cx| e.navigate(path, arke_core::NavKind::New, cx));
+            source.update(cx, |e, cx| e.navigate_to_address(path.to_path_buf(), cx));
         }
     }
 

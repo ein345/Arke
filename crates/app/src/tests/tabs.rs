@@ -3459,11 +3459,11 @@ fn new_folder_in_a_subfolder_of_a_pinned_tab(cx: &mut TestAppContext) {
     assert_eq!(tab_count(&ws, cx), 2);
 }
 
-/// A file typed in a pinned tab's path bar opens, and shows selected in its folder: in the
-/// pinned tab when that is its folder, else in a tab on the folder (not on the file).
+/// A file typed in a pinned tab's path bar is selected in its folder, using the pinned tab
+/// when it already shows that folder.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
-fn a_file_typed_in_a_pinned_tab_opens_without_a_duplicate_tab(cx: &mut TestAppContext) {
+fn a_file_typed_in_a_pinned_tab_is_located_without_launching(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\p", vec![file("a.txt", 1), file("notes.txt", 1)]);
     fs.insert_dir(r"C:\q", vec![file("x.txt", 1), file("y.txt", 1)]);
@@ -3477,17 +3477,15 @@ fn a_file_typed_in_a_pinned_tab_opens_without_a_duplicate_tab(cx: &mut TestAppCo
     cx.simulate_keystrokes("ctrl-l");
     cx.simulate_input(r"C:\p\notes.txt");
     cx.simulate_keystrokes("enter");
-    wait_shell_in(cx, "opened", || !shell.opened.lock().is_empty());
     wait_until(cx, &pinned, "selected", |e| {
         selected_name(e).as_deref() == Some("notes.txt")
     });
     assert_eq!(tab_count(&ws, cx), 1);
-    assert_eq!(shell.opened.lock().as_slice(), [p(r"C:\p\notes.txt")]);
+    assert!(shell.opened.lock().is_empty());
 
     cx.simulate_keystrokes("ctrl-l");
     cx.simulate_input(r"C:\q\y.txt");
     cx.simulate_keystrokes("enter");
-    wait_shell_in(cx, "opened", || shell.opened.lock().len() == 2);
     let deadline = Instant::now() + Duration::from_secs(20);
     while tab_count(&ws, cx) < 2 {
         assert!(Instant::now() < deadline, "no tab opened");
@@ -3499,6 +3497,7 @@ fn a_file_typed_in_a_pinned_tab_opens_without_a_duplicate_tab(cx: &mut TestAppCo
         loaded(r"C:\q")(e) && selected_name(e).as_deref() == Some("y.txt")
     });
     assert_eq!(at(&pinned, cx), Some(p(r"C:\p")));
+    assert!(shell.opened.lock().is_empty());
 }
 
 /// Dragging over a pinned tab's targets starts no countdown (there's nowhere it could go).

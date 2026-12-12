@@ -12,7 +12,7 @@
 //!   and the network shares opened before (#354). The menu opens under the bar, or above it when
 //!   there is no room below.
 //! - While typing, matching files and folders appear below. Arrows change the preview, a path
-//!   separator, Tab or a click accepts the name, and Enter opens it.
+//!   separator, Tab or a click accepts the name, and Enter opens a folder or locates a file.
 //! - A ⌄ button ends the bar (Alt+Down or F4 in the box): the folders visited or typed lately,
 //!   newest first, each once, up to 20, from the settings' `recent`; its last row clears them.
 //! - With the tabs in the title bar, a magnifier ends the bar: it (or Ctrl+F) turns the same box
@@ -178,6 +178,8 @@ impl PopupItem {
 pub(super) struct PathBar {
     /// The box a path is typed in.
     pub(super) input: Entity<TextInput>,
+    /// If this navigation finds a file, select it even if a cached listing arrived first.
+    pub(super) reveal_generation: Option<arke_core::Gen>,
     /// What the box held when editing began: Tab completes only once it differs.
     entry: String,
     /// Folder dropdown opened from a breadcrumb chevron or the overflow button.
@@ -204,6 +206,7 @@ impl PathBar {
     pub(super) fn new(input: Entity<TextInput>) -> Self {
         Self {
             input,
+            reveal_generation: None,
             entry: String::new(),
             popup: None,
             popup_dismissed: None,
@@ -621,9 +624,12 @@ impl Explorer {
     /// which closes the page as for a folder picked on it (#479).
     pub(super) fn open_from_path_bar(&mut self, target: PathBuf, cx: &mut Context<Self>) {
         if self.path_bar.on_home() {
-            cx.emit(ExplorerEvent::PathFromHome(target));
+            cx.emit(ExplorerEvent::PathFromHome {
+                path: target,
+                known_file: false,
+            });
         } else {
-            self.navigate(target, NavKind::New, cx);
+            self.navigate_to_address(target, cx);
         }
     }
 
@@ -834,11 +840,13 @@ impl Explorer {
         directory: bool,
         cx: &mut Context<Self>,
     ) {
-        if !directory && self.locked_elsewhere(&target) {
-            self.locked_nav(target, Vec::new(), cx);
+        if self.path_bar.on_home() {
+            cx.emit(ExplorerEvent::PathFromHome {
+                path: target,
+                known_file: !directory,
+            });
         } else {
-            // Typed paths and suggested paths both reveal an opened file in its parent folder.
-            self.open_from_path_bar(target, cx);
+            self.go_to_address_target(target, !directory, cx);
         }
     }
 

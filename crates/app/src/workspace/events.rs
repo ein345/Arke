@@ -182,8 +182,16 @@ impl Workspace {
             ExplorerEvent::OpenInSplit { path } => {
                 self.open_in_split(tab_ix, pane_ix, path.clone(), window, cx);
             }
-            ExplorerEvent::LockedNav { path, select } => {
+            ExplorerEvent::LockedNav {
+                path,
+                select,
+                reveal_file_only,
+            } => {
                 self.open_child_tab(tab_ix, path.clone(), true, window, cx);
+                if *reveal_file_only {
+                    self.active_view()
+                        .update(cx, |e, _| e.reveal_file_on_arrival(path));
+                }
                 if !select.is_empty() {
                     self.active_view()
                         .update(cx, |e, cx| e.select_in_folder(path, select.clone(), cx));
@@ -237,7 +245,9 @@ impl Workspace {
             }
             ExplorerEvent::OpenHome => self.open_home(false, window, cx),
             ExplorerEvent::UpToHome(drive) => self.open_home_from_drive(drive, window, cx),
-            ExplorerEvent::PathFromHome(path) => self.path_from_home(source, path, window, cx),
+            ExplorerEvent::PathFromHome { path, known_file } => {
+                self.path_from_home(source, path, *known_file, window, cx);
+            }
             ExplorerEvent::Navigated {
                 path,
                 stepped,

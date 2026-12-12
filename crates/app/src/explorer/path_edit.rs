@@ -162,11 +162,7 @@ impl Explorer {
         if let Some(command) = self.command_in_path_bar(&text) {
             // `Control Panel\Network and Internet`: the first word has no path character, but
             // the text may be a place of the shell's own, which only the shell can tell (#504).
-            if command.contains('\\') && !self.path_bar.on_home() {
-                self.run_or_open_namespace(command, cx);
-            } else {
-                self.run_in_current_folder(command, cx);
-            }
+            self.resolve_command_in_current_folder(command, cx);
             return;
         }
         let expanded = self.services.shell.expand_env(&text);
@@ -193,12 +189,7 @@ impl Explorer {
                     s.update(|st| st.unforget_share(&target), cx);
                 });
             }
-            // Typed in a pinned tab: it may be a file, which shouldn't get a tab of its own.
-            if self.locked_elsewhere(&target) {
-                self.locked_nav(target, Vec::new(), cx);
-            } else {
-                self.open_from_path_bar(target, cx);
-            }
+            self.open_from_path_bar(target, cx);
         }
     }
 
@@ -240,18 +231,22 @@ impl Explorer {
     fn open_namespace_or_folder(&mut self, typed: String, target: PathBuf, cx: &mut Context<Self>) {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
+        let generation = self.dir_service.current_gen();
         spawn_thread("open-namespace", move || {
             if shell.is_namespace_path(&typed) {
                 hand_to_explorer(shell.as_ref(), &typed, &tx);
             } else {
-                let _ = tx.send(AppEvent::OpenFolder(target));
+                let _ = tx.send(AppEvent::AddressPath {
+                    generation,
+                    path: target,
+                });
             }
         });
         cx.notify();
     }
 
     /// The path bar holds a command rather than a path: the first word doesn't look like a path (no
-    /// `\`, `/`, `:`, `%`, `~`, no leading `.`) and no subfolder here has that name.
+    /// `\`, `/`, `:`, `%`, `~`, no leading `.`) and no listed entry here has that name.
     fn command_in_path_bar(&self, text: &str) -> Option<String> {
         // A path pasted from "Copy as path" comes in quotes; it's still a path.
         let text = arke_core::path::unquote(text);
@@ -262,51 +257,35 @@ impl Explorer {
         if pathy {
             return None;
         }
-        let folder_named = self.model.as_ref().is_some_and(|m| {
-            m.entries
-                .iter()
-                .any(|e| e.is_dir_like() && e.name.eq_ignore_ascii_case(text))
-        });
-        (!folder_named).then(|| text.to_string())
+        let entry_named = self
+            .model
+            .as_ref()
+            .is_some_and(|m| m.entries.iter().any(|e| e.name.eq_ignore_ascii_case(text)));
+        (!entry_named).then(|| text.to_string())
     }
 
-    /// Asks the shell, off the UI thread, whether `typed` is one of its own places: File Explorer
-    /// opens it then, else it runs as a command in this folder.
-    fn run_or_open_namespace(&mut self, typed: String, cx: &mut Context<Self>) {
+    /// An exact filename takes precedence over a command, even while the listing is incomplete
+    /// or when it omits a hidden file. Keep disk and shell lookups off the UI thread.
+    fn resolve_command_in_current_folder(&mut self, typed: String, cx: &mut Context<Self>) {
         let Some(dir) = self.current_path().map(Path::to_path_buf) else {
             return;
         };
+        let fs = Arc::clone(&self.services.fs);
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
-        spawn_thread("open-namespace", move || {
-            if shell.is_namespace_path(&typed) {
+        let generation = self.dir_service.current_gen();
+        let check_namespace = typed.contains('\\') && !self.path_bar.on_home();
+        spawn_thread("run-command", move || {
+            let target = arke_core::path::resolve_input(&dir, &typed);
+            if let Some(target) = target.filter(|path| fs.stat(path).is_ok()) {
+                let _ = tx.send(AppEvent::AddressPath {
+                    generation,
+                    path: target,
+                });
+            } else if check_namespace && shell.is_namespace_path(&typed) {
                 hand_to_explorer(shell.as_ref(), &typed, &tx);
             } else if let Err(e) = shell.run_in(&typed, &dir) {
                 let program = typed
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or_default()
-                    .to_string();
-                let _ = tx.send(AppEvent::Notice(Err(t!(
-                    "error.command_failed",
-                    name = program,
-                    error = e
-                )
-                .into_owned())));
-            }
-        });
-        cx.notify();
-    }
-
-    fn run_in_current_folder(&mut self, command: String, cx: &mut Context<Self>) {
-        let Some(dir) = self.current_path().map(Path::to_path_buf) else {
-            return;
-        };
-        let shell = Arc::clone(&self.services.shell);
-        let tx = self.events_tx.clone();
-        spawn_thread("run-command", move || {
-            if let Err(e) = shell.run_in(&command, &dir) {
-                let program = command
                     .split_whitespace()
                     .next()
                     .unwrap_or_default()

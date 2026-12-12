@@ -74,6 +74,11 @@ impl Explorer {
                     self.navigate(target, NavKind::New, cx);
                 }
             }
+            AppEvent::AddressPath { generation, path } => {
+                if generation == self.dir_service.current_gen() {
+                    self.open_from_path_bar(path, cx);
+                }
+            }
             AppEvent::RevealPath(path) => match (path.parent(), path.file_name()) {
                 (Some(parent), Some(name)) => self.navigate_selecting(
                     parent.to_path_buf(),
@@ -493,12 +498,13 @@ impl Explorer {
         cx.notify();
     }
 
-    /// The location opened was a file (a full path typed or pasted in the path bar, a command line
-    /// argument...): open it with its default app and show its folder with it selected, like
-    /// Explorer.
+    /// Show the file selected in its folder. A regular open request (e.g. a command-line
+    /// argument) also launches it, while address-bar navigation and refresh only locate it.
     fn arrived_at_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let pending = self.pending.take();
         let kind = pending.as_ref().map_or(NavKind::New, |p| p.kind);
+        let reveal_file_only =
+            self.path_bar.reveal_generation == Some(self.dir_service.current_gen());
         if let Some(pending) = pending {
             self.folder_view_on_fail(pending.folder_view, cx);
         }
@@ -508,7 +514,9 @@ impl Explorer {
         let kind = if kind == NavKind::Refresh {
             NavKind::New
         } else {
-            self.open_file(path.clone(), cx);
+            if !reveal_file_only {
+                self.open_file(path.clone(), cx);
+            }
             kind
         };
         match (arke_core::path::parent(&path), path.file_name()) {

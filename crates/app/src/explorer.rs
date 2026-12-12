@@ -409,6 +409,11 @@ pub(crate) enum AppEvent {
         target: PathBuf,
         token: u64,
     },
+    /// A path resolved from address-bar input on a background thread.
+    AddressPath {
+        generation: Gen,
+        path: PathBuf,
+    },
     /// Go to the item's folder and select it ("Open file location" on a shortcut).
     RevealPath(PathBuf),
     /// Progress of the extraction or compression with this progress center id.
@@ -579,6 +584,7 @@ pub(crate) enum ExplorerEvent {
     LockedNav {
         path: PathBuf,
         select: Vec<Arc<str>>,
+        reveal_file_only: bool,
     },
     /// "Open file location in new tab" on search results (#487, #695): each folder opens in a
     /// tab of its own, with the hits of the selection that are in it selected. The first
@@ -639,9 +645,11 @@ pub(crate) enum ExplorerEvent {
     /// Up from a drive's root (#878): the workspace shows Home in this tab with the keyboard on
     /// this drive's card.
     UpToHome(PathBuf),
-    /// A folder typed or picked in the path bar on the Home page (#479): the workspace opens it
-    /// as a folder picked on Home.
-    PathFromHome(PathBuf),
+    /// A path from Home's address bar. A known file can reuse Home's "Show in folder" action.
+    PathFromHome {
+        path: PathBuf,
+        known_file: bool,
+    },
     /// An operation changed this remote folder (servers send no change notifications; panes
     /// showing it relist).
     RemoteChanged(PathBuf),

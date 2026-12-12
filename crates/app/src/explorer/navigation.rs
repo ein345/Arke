@@ -98,7 +98,11 @@ impl Explorer {
         let path = arke_core::remote::canonical(path);
         // A pinned tab keeps its folder (QTTabBar's locked tabs): somewhere else opens beside it.
         if kind != NavKind::Refresh && self.locked_elsewhere(&path) {
-            cx.emit(ExplorerEvent::LockedNav { path, select });
+            cx.emit(ExplorerEvent::LockedNav {
+                path,
+                select,
+                reveal_file_only: false,
+            });
             return;
         }
         self.go_to(path, kind, select, cx);
@@ -118,21 +122,16 @@ impl Explorer {
         self.locked && !(self.failed.is_some() || (self.model.is_none() && self.pending.is_none()))
     }
 
-    /// A path typed in a pinned tab's path bar opens beside it. A file isn't a folder to open a
-    /// tab on: it opens, and its folder shows it selected, in this tab when that is the pinned
-    /// folder. Whether it is a file is asked off the UI thread; a slow answer (a sleeping server)
-    /// leaves it to the new tab, which handles files itself.
-    pub(super) fn locked_nav(
-        &mut self,
-        path: PathBuf,
-        select: Vec<Arc<str>>,
-        cx: &mut Context<Self>,
-    ) {
-        let path = arke_core::remote::canonical(path);
-        if arke_core::remote::is_remote(&path) || path.file_name().is_none() {
-            cx.emit(ExplorerEvent::LockedNav { path, select });
+    pub(crate) fn navigate_to_address(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !self.locked_elsewhere(&path)
+            || arke_core::remote::is_remote(&path)
+            || path.file_name().is_none()
+        {
+            self.go_to_address_target(path, false, cx);
             return;
         }
+        // A file in the pinned folder can be selected here. A slow probe leaves it to the
+        // new tab to locate the file.
         let fs = Arc::clone(&self.services.fs);
         let probe = path.clone();
         let (tx, rx) = flume::bounded(1);
@@ -146,38 +145,50 @@ impl Explorer {
         cx.spawn(async move |this, cx| {
             let is_file = rx.recv_async().await.unwrap_or(false);
             let _ = this.update(cx, |this, cx| {
-                this.finish_locked_nav(path, select, is_file, cx);
+                this.go_to_address_target(path, is_file, cx);
             });
         })
         .detach();
     }
 
-    fn finish_locked_nav(
+    /// Open an address, selecting a known file in its parent. An unclassified target goes
+    /// through the directory service, which can also discover that it is a file.
+    pub(super) fn go_to_address_target(
         &mut self,
         path: PathBuf,
-        select: Vec<Arc<str>>,
         is_file: bool,
         cx: &mut Context<Self>,
     ) {
-        let file = is_file
-            .then(|| Some((arke_core::path::parent(&path)?, path.file_name()?)))
-            .flatten();
-        let Some((parent, name)) = file else {
-            cx.emit(ExplorerEvent::LockedNav { path, select });
-            return;
-        };
-        let name: Arc<str> = name.to_string_lossy().into();
-        self.open_file(path.clone(), cx);
-        if self
-            .display_path()
-            .is_some_and(|here| same_folder(here, &parent))
+        let (folder, select) = if is_file
+            && let (Some(parent), Some(name)) = (arke_core::path::parent(&path), path.file_name())
         {
-            self.select_in_folder(&parent, vec![name], cx);
+            let name: Arc<str> = name.to_string_lossy().into();
+            if self.keeps_folder() && self.select_in_folder(&parent, vec![Arc::clone(&name)], cx) {
+                return;
+            }
+            (parent, vec![name])
         } else {
+            (path, Vec::new())
+        };
+        let path = arke_core::remote::canonical(folder);
+        if self.locked_elsewhere(&path) {
             cx.emit(ExplorerEvent::LockedNav {
-                path: parent,
-                select: vec![name],
+                path,
+                select,
+                reveal_file_only: true,
             });
+        } else {
+            self.go_to(path, NavKind::New, select, cx);
+            self.path_bar.reveal_generation = Some(self.dir_service.current_gen());
+        }
+    }
+
+    /// Apply the address bar's file behavior to this request, including a newly opened tab.
+    pub(crate) fn reveal_file_on_arrival(&mut self, path: &Path) {
+        if let Some(pending) = &self.pending
+            && same_folder(&pending.path, path)
+        {
+            self.path_bar.reveal_generation = Some(pending.generation);
         }
     }
 
@@ -786,12 +797,17 @@ impl Explorer {
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         // Navigation in flight: resend it (e.g. when toggling hidden files) instead of refreshing
         // the old folder.
-        if let Some((path, kind, select)) = self
-            .pending
-            .as_ref()
-            .map(|p| (p.path.clone(), p.kind, p.select.clone()))
-        {
-            self.navigate_selecting_all(path, kind, select, cx);
+        if let Some(pending) = &self.pending {
+            let reveal_file_only = self.path_bar.reveal_generation == Some(pending.generation);
+            self.navigate_selecting_all(
+                pending.path.clone(),
+                pending.kind,
+                pending.select.clone(),
+                cx,
+            );
+            if reveal_file_only {
+                self.path_bar.reveal_generation = Some(self.dir_service.current_gen());
+            }
         } else if let Some(path) = self.current_path().map(Path::to_path_buf) {
             self.navigate(path, NavKind::Refresh, cx);
             self.tree_relist();

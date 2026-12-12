@@ -86,7 +86,7 @@ pub enum IoEvent {
         kind: FailKind,
     },
     /// The path is a file, not a folder (typed or pasted in the path bar, passed on the command
-    /// line...). The UI opens it and shows its folder instead, like Explorer.
+    /// line...). The UI decides how to handle it for the originating navigation request.
     IsFile {
         /// Request this answers.
         generation: Gen,
@@ -486,7 +486,7 @@ impl Job {
             Ok(iter) => Some((iter, server.is_some())),
             Err(err) => {
                 let (error, kind) = crate::net::describe(&err, network);
-                // A file (a path typed or pasted in full): the UI opens it instead.
+                // A file (e.g. a path pasted in full) has its own navigation outcome.
                 if kind == FailKind::Other && server.is_none() && self.is_file(path) {
                     self.found_file(path.to_path_buf());
                 } else {
