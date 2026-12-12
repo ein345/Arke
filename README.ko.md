@@ -33,7 +33,7 @@ GPU 렌더링, Rust로 작성, 작은 exe 하나.</p>
 </div>
 
 > [!IMPORTANT]
-> Arke는 [GitHub Releases](https://github.com/Koimsurai/Arke/releases)와 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket)에서만 배포됩니다. `arke-explorer.com`을 포함한 다른 다운로드 사이트는 제가 운영하지 않으며, 그곳의 파일은 공식 릴리스와 일치하지 않습니다. 모든 릴리스에는 확인용 SHA-256 체크섬이 있고, 공식 Arke는 처음 실행할 때 관리자 권한을 요구하지 않습니다.
+> Arke는 [GitHub Releases](https://github.com/Koimsurai/Arke/releases)와 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket), 미러인 [SourceForge](https://sourceforge.net/projects/arke/)에서만 배포됩니다. 다른 다운로드 사이트는 제가 운영하지 않으며, 그곳의 파일은 공식 릴리스와 일치하지 않습니다. `arke-explorer.com`과 `github.com/arke-file-explorer`는 [악성 코드를 배포합니다](https://github.com/Koimsurai/Arke/issues/1034). 모든 릴리스에는 확인용 SHA-256 체크섬이 있고, 공식 Arke는 처음 실행할 때 관리자 권한을 요구하지 않습니다.
 
 <table align="center">
   <tr>
@@ -207,6 +207,11 @@ cargo nextest run --workspace  # tests
 규칙과 릴리스 절차는 [CONTRIBUTING.md](CONTRIBUTING.md)(영어)에, 코드 구성은
 [docs/architecture.md](docs/architecture.md)(영어)에 있습니다.
 
+## 코드 서명 정책
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/) (SignPath.io가 무료 코드 서명을 제공하고, 인증서는 SignPath Foundation이 발급합니다). 커밋, 리뷰, 승인: [Koimsurai](https://github.com/Koimsurai). 이 저장소의 GitHub Actions 릴리스 워크플로가 태그된 커밋에서 빌드한 exe만 서명되며, 모든 릴리스는 서명 전에 직접 승인합니다.
+
 ## 개인정보 보호
 
 Arke는 사용자나 사용자의 파일에 관한 어떤 데이터도 수집하거나 전송하지 않습니다. 온라인에 연결하는
@@ -231,3 +236,5 @@ Arke는 [阮一峰의 기술 주간지 #420](https://www.ruanyifeng.com/blog/202
 
 [AGPL-3.0](LICENSE). 서드파티 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에, 의존성의
 라이선스 전문은 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)에 있습니다.
+
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

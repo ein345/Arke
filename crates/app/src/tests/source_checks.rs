@@ -707,6 +707,15 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ("explorer/dnd.rs DRAG_ID", "id counter; never drawn"),
     ("explorer/dnd/hold.rs NEXT", "id counter; never drawn"),
     ("explorer/menu/archive.rs NEXT", "id counter; never drawn"),
+    (
+        "explorer/menu/windows_menu.rs EVERY_FILE",
+        "which packaged commands the classic menu brings, learned from each; never drawn",
+    ),
+    (
+        "explorer/menu/windows_menu.rs WINDOWS_OWN",
+        "what Windows calls its \"New\" and \"Open with\", learned to filter the Windows menu; \
+         never drawn",
+    ),
     ("explorer/menu.rs NEXT_MENU", "id counter; never drawn"),
     ("explorer/menu.rs NEXT_REQUEST", "id counter; never drawn"),
     ("explorer/path_bar.rs NEXT", "id counter; never drawn"),
@@ -767,6 +776,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "known folders for ranking, read once",
     ),
     (
+        "global_search.rs FROM_CONFIG",
+        "whether this is NixOS, read once; doesn't change while Arke runs",
+    ),
+    (
         "global_search.rs LOCAL_SERVICE",
         "index handle for background searches; views draw the GlobalSearch store",
     ),
@@ -783,12 +796,21 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "design files without a thumbnail; read when loading, not while drawing",
     ),
     (
+        "media.rs ASK_WINDOWS",
+        "images and PDFs Windows makes the thumbnail of; the failed load that adds one redraws",
+    ),
+    (
         "media.rs PER_FILE_ICONS",
         "icon lookup cache; an answer calls the probe's `changed`, which redraws",
     ),
     (
         "media.rs PROBE",
         "the icon probe thread's queue; never drawn",
+    ),
+    (
+        "media.rs PREVIEW_IMAGES",
+        "which decoded images are a photo's EXIF preview; changes with the media store's images, \
+         whose events redraw the views that draw them",
     ),
     (
         "layout.rs ORDERS",
@@ -808,8 +830,73 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "a write in progress; never drawn",
     ),
     (
+        "finish_first.rs TABLESS",
+        "where operations report once their tab closed; set once, never drawn",
+    ),
+    (
         "op_queue.rs QUEUE",
         "file operation queues; views draw the OpCenter global",
+    ),
+    (
+        "platform/linux/clipboard.rs JOBS",
+        "the clipboard's channel to the UI thread; set once, never drawn",
+    ),
+    (
+        "platform/linux/clipboard.rs LOOK_ASKED",
+        "a look at the clipboard is queued; never drawn",
+    ),
+    (
+        "platform/linux/clipboard.rs SNAPSHOT",
+        "what the clipboard offers, for Paste rows; a change refreshes the windows \
+         (`platform/linux/clipboard.rs`)",
+    ),
+    (
+        "platform/linux/clipboard.rs UI_THREAD",
+        "the UI thread's id; set once, never drawn",
+    ),
+    (
+        "platform/linux/icons.rs MENU_ICON_PX",
+        "the size More options' icons are made at, read when they are made; never drawn",
+    ),
+    (
+        "platform/linux/instance.rs ACTIVATION_TOKEN",
+        "the token of the request being served, handed to GPUI; never drawn",
+    ),
+    (
+        "platform/linux/shell.rs ACTIONS",
+        "other file managers' actions, read when a menu is built; never drawn",
+    ),
+    (
+        "platform/linux/shell.rs NEXT_SESSION",
+        "id counter; never drawn",
+    ),
+    (
+        "platform/linux/shell.rs SESSIONS",
+        "what More options' rows start; never drawn",
+    ),
+    (
+        "platform/linux/shell.rs STARTED",
+        "start-once guard; never drawn",
+    ),
+    (
+        "platform/linux/sys.rs POINTS",
+        "the mount table a drag compares volumes by, read again every two seconds; never drawn",
+    ),
+    (
+        "platform/linux/sys.rs READING",
+        "a read of the desktop's settings is under way; never drawn",
+    ),
+    (
+        "platform/linux/sys.rs READ",
+        "the desktop's fonts were read once; never drawn",
+    ),
+    (
+        "platform/linux/takeover.rs LAST_CALL",
+        "idle timer of an Arke that only passes calls on; never drawn",
+    ),
+    (
+        "platform/linux/takeover.rs OWN_NAME",
+        "the channel to the thread that holds the bus name; set once, never drawn",
     ),
     (
         "platform/windows.rs IDENTITY",
@@ -990,6 +1077,22 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "shell helper process: who serves menus; never drawn",
     ),
     (
+        "shell_host/again.rs READ",
+        "shell helper process: what open menus were read from; never drawn",
+    ),
+    (
+        "texts.rs LINUX",
+        "which keys have a Linux wording, worked out once; never changes",
+    ),
+    (
+        "texts.rs PLACES",
+        "where each text is, unpacked once; never changes",
+    ),
+    (
+        "texts.rs TABLES",
+        "a language's texts, unpacked once; never change",
+    ),
+    (
         "thumb_host.rs PDF_NEXT",
         "thumbnail helper process: which to wait for; never drawn",
     ),
@@ -1002,6 +1105,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "thumbnail helper process handle; never drawn",
     ),
     ("update.rs FOUND", "how Arke was installed, read once"),
+    (
+        "update.rs MISSING",
+        "whether a package install has Arke's repository, read once",
+    ),
     (
         "update.rs JUST_UPDATED",
         "this process is the new version; read at startup",
@@ -1039,12 +1146,22 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "video helper process: retry back-off; never drawn",
     ),
     (
+        "video_host.rs INSTALLED",
+        "whether Linux's video host program is installed, read once; never drawn (Quick Look \
+         asks when it opens a video)",
+    ),
+    (
         "video_host.rs NEXT_SESSION",
         "video helper process: id counter; never drawn",
     ),
     (
         "video_host.rs SPARE",
         "video helper process handle; never drawn",
+    ),
+    (
+        "video_host.rs UNAVAILABLE",
+        "a video host found GStreamer missing; never drawn (Quick Look asks when it opens a \
+         video)",
     ),
     (
         "workspace/requests.rs EARLY_MARKS",
@@ -1143,6 +1260,14 @@ fn shared_state_is_listed() {
 /// GPUI globals no view follows, each with why: not drawn, or drawn only when the window is
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
+    (
+        "finish_first.rs Waiting",
+        "a quit waiting for file operations; nothing draws from it",
+    ),
+    (
+        "explorer/top_bar.rs AdminAlone",
+        "set before the first window opens, if at all, and never changed",
+    ),
     (
         "open_request.rs RecentRequests",
         "counts open requests that keep coming back (#913); nothing draws from it",
@@ -1510,6 +1635,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/dnd.rs drop_hover_for_test", INSIDE),
     ("app/explorer/dnd.rs on_row_mouse_down_for_test", OUTSIDE),
     ("app/explorer/filters.rs panel_geometry_for_test", DRAWN),
+    ("app/explorer/marquee.rs grid_left_for_test", DRAWN),
     ("app/explorer/marquee.rs header_offset_for_test", DRAWN),
     ("app/explorer/marquee.rs list_bounds_for_test", DRAWN),
     ("app/explorer/marquee.rs list_scroll_for_test", DRAWN),
@@ -1632,7 +1758,15 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/settings_panel.rs dropdown_placed_for_test",
         DRAWN,
     ),
+    (
+        "app/workspace/settings_panel.rs list_scroll_for_test",
+        DRAWN,
+    ),
     ("app/workspace/settings_panel.rs scroll_for_test", DRAWN),
+    (
+        "app/workspace/settings_panel.rs set_fonts_for_test",
+        SETS_UP,
+    ),
     (
         "app/workspace/settings_panel.rs settings_panel_for_test",
         REACHES,
@@ -1660,6 +1794,8 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/whats_new_page.rs whats_new_for_test",
         REACHES,
     ),
+    // Stands in for security software that refuses Arke's own copy of a file.
+    ("platform/windows/fast_copy.rs refuse_for_test", SETS_UP),
     ("ui/motion.rs force_for_test", SETS_UP),
     ("ui/motion.rs set_playing_for_test", MOTION),
     ("ui/splitter.rs hover_color_for_test", DRAWN),
@@ -1745,6 +1881,12 @@ const WINDOW_REFRESHES: &[(&str, usize, &str)] = &[
         "follow_settings.rs",
         2,
         "the language, and Windows' names for file types: every text drawn can change",
+    ),
+    (
+        "platform/linux/clipboard.rs",
+        1,
+        "another program's copy: GPUI tells no one, so a changed clipboard redraws the Paste rows \
+         of every window (SNAPSHOT, listed in SHARED_STATE)",
     ),
     (
         "workspace/pindrop.rs",

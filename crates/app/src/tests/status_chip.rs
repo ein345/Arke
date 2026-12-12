@@ -30,7 +30,7 @@ fn open(
 ) -> (Entity<Workspace>, Entity<Explorer>, &mut VisualTestContext) {
     let fs = FakeFs::new();
     fs.insert_dir(DIR, vec![file("a.txt", 12), file("b.txt", 30), dir("sub")]);
-    fs.insert_dir(format!(r"{DIR}\sub"), vec![]);
+    fs.insert_dir(Path::new(DIR).join("sub"), vec![]);
     fs.insert_many(OTHER, 2);
     fs.insert_many(LONG, 60);
     let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), DIR);
@@ -326,10 +326,10 @@ fn the_status_count_and_ctrl_h_toggle_hidden_items_and_update_sizes(cx: &mut Tes
         ],
     );
     fs.insert_dir(
-        format!(r"{DIR}\sub"),
+        Path::new(DIR).join("sub"),
         vec![file("deep", 100), hidden("private", EntryKind::File, 20)],
     );
-    fs.insert_dir(format!(r"{DIR}\secret"), vec![file("inside", 50)]);
+    fs.insert_dir(Path::new(DIR).join("secret"), vec![file("inside", 50)]);
     fs.insert_many(OTHER, 2);
     let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), DIR);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());

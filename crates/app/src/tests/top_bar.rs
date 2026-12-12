@@ -21,6 +21,21 @@ fn settle(cx: &mut VisualTestContext) {
     }
 }
 
+/// The title row has Windows' shield only while Arke runs as administrator on its own (#955).
+#[gpui::test]
+fn the_title_row_marks_an_administrators_arke(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    settle(cx);
+    assert!(cx.debug_bounds("admin-mark").is_none());
+    cx.update(|_, cx| cx.set_global(crate::explorer::AdminAlone));
+    settle(cx);
+    let mark = cx.debug_bounds("admin-mark").expect("the shield");
+    let row = cx.debug_bounds("title-row").expect("the title row");
+    assert!(mark.left() > row.center().x && mark.right() <= row.right());
+}
+
 /// Whether a screen reader reads the pane row's button `id` as focused: the one the keyboard is
 /// on. The two "⋯" buttons have one name, so the element tells them apart.
 fn keyboard_on(cx: &mut VisualTestContext, id: &str) -> bool {
@@ -534,6 +549,7 @@ fn the_path_bar_is_a_field_in_each_pane(cx: &mut TestAppContext) {
 
 /// A search box too narrow for "Search <folder> (Ctrl+F)" shows the short placeholder.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_narrow_search_box_shows_the_short_placeholder(cx: &mut TestAppContext) {
     // A screen reader names the box by the placeholder it shows.
     let placeholder = super::search::search_box_name;
@@ -620,6 +636,7 @@ fn path_keep() -> Pixels {
 /// width: with any of them in the row the path bar keeps [`path_keep`] and the current folder,
 /// and the full fold leaves the path bar as wide as with nothing selected, give or take the "⋯".
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_selection_never_squeezes_the_path_bar(cx: &mut TestAppContext) {
     let (ws, left, cx) = open_deep(cx, 1600.);
     // `crumb`: the current folder's breadcrumb.
@@ -717,6 +734,7 @@ const ONE_ITEM_BUTTONS: [&str; 5] = [
 /// same row at every width, the path bar keeping its share while any button is drawn and the deep
 /// path collapsing levels inside it.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_buttons_fold_by_the_width_alone(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_pair(cx, 2200.);
     cx.update(|_, cx| {
@@ -1080,6 +1098,7 @@ fn the_dual_pane_toggles_fold_into_the_menu(cx: &mut TestAppContext) {
 /// are decided from the bar's width on the frame before, so they come out a little over; the
 /// middle levels and the current folder take that, never the drive's short name.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn the_drive_stays_whole_while_the_path_folds(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_deep(cx, 1600.);
     let drive = bounds(cx, "crumb-0").size.width;
@@ -1428,6 +1447,7 @@ fn tooltips_clear_the_pointer(cx: &mut TestAppContext) {
 /// The search box's placeholder always starts with the same verb, whatever the scope (#388): the
 /// folder shown, the subfolders of it, the whole PC. The shortcut hint stays on the folder one.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
     rust_i18n::set_locale("en");
@@ -1505,6 +1525,7 @@ fn the_window_moves_once_per_press(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn dragging_in_the_search_box_while_typing_selects_text(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open_deep(cx, 1600.);
     cx.dispatch_action(FocusFilter);

@@ -338,20 +338,20 @@ pub(super) fn list_blocking(
 
 /// Split input into the folder to list and the name prefix. `C:\Users\Pu` -> (`C:\Users\`, `Pu`).
 fn split_input(base: &Path, text: &str) -> Option<(PathBuf, String)> {
-    let text = text.trim_start().trim_matches('"').replace('/', "\\");
+    let text = text.trim_start().trim_matches('"');
     if text.is_empty() {
         return None;
     }
     // Drive letter only: list the drive root.
-    if text.len() == 2 && text.ends_with(':') {
+    if cfg!(windows) && text.len() == 2 && text.ends_with(':') {
         return Some((PathBuf::from(format!("{text}\\")), String::new()));
     }
-    match text.rfind('\\') {
+    match text.rfind(std::path::is_separator) {
         Some(i) => {
             let dir = arke_core::path::resolve_input(base, &text[..=i])?;
             Some((dir, text[i + 1..].to_owned()))
         }
-        None => Some((base.to_path_buf(), text)),
+        None => Some((base.to_path_buf(), text.to_owned())),
     }
 }
 
@@ -750,7 +750,8 @@ impl Explorer {
             return;
         }
         let typed = input.text();
-        if input.typed_at_end()
+        if cfg!(windows)
+            && input.typed_at_end()
             && matches!(typed.as_bytes(), [letter] | [letter, b':'] if letter.is_ascii_alphabetic())
             && !self.on_remote()
         {
@@ -2249,6 +2250,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
     fn the_recent_list_shows_each_place_once_and_at_most_twenty() {
         let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect::<Vec<_>>();
         assert_eq!(
@@ -2265,6 +2267,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn splits_typed_paths() {
         let base = Path::new(r"C:\home");
         assert_eq!(

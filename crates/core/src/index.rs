@@ -52,6 +52,8 @@ pub use search::{Search, SearchResult};
 pub use sizes::IndexedDirSize;
 
 mod build;
+#[cfg(target_os = "linux")]
+pub(crate) use build::Boundary;
 mod merge;
 mod overlay;
 mod persist;
@@ -173,6 +175,15 @@ const SKIP_DIRS: [&str; 14] = [
 /// and each is a whole copy of the share.
 pub fn is_skipped_dir(name_lower: &str) -> bool {
     SKIP_DIRS.contains(&name_lower) || is_snapshot_name(name_lower)
+}
+
+/// Whether `path` is inside a share's previous version: one of its folders is the
+/// `@GMT-yyyy.mm.dd-hh.mm.ss` token Windows' Previous Versions opens (#1125).
+pub fn in_previous_version(path: &std::path::Path) -> bool {
+    path.components().any(|part| {
+        let name = part.as_os_str().to_string_lossy().to_ascii_lowercase();
+        name.starts_with("@gmt") && is_snapshot_name(&name)
+    })
 }
 
 /// `[@]gmt[±hh[:mm]]-yyyy.mm.dd-hh.mm.ss` (lowercase).

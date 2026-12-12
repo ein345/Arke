@@ -533,13 +533,14 @@ pub(super) fn load(
     }
     if let Some(archive) = archive_kind(&entry.name) {
         let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
-        if archive.needs_path() && arke_core::remote::is_remote(path) {
-            // libarchive opens the file itself, so it can't read from a server.
-            return PreviewData::Nothing;
-        }
-        if archive.needs_path() {
+        let remote = arke_core::remote::is_remote(path);
+        if archive.needs_path() || entry.name.ends_with(".001") {
             // RAR and compressed tars are read by Windows' libarchive, which opens the file (and
-            // any further volumes) itself rather than through `Fs`.
+            // any further volumes) itself rather than through `Fs`, and a split set (`x.7z.001`)
+            // is several files, so neither can be read from a server.
+            if remote {
+                return PreviewData::Nothing;
+            }
             return archive_preview(arke_core::archive::list_path(
                 archive,
                 path,
@@ -550,12 +551,14 @@ pub(super) fn load(
         let Ok(reader) = fs.open(path) else {
             return PreviewData::Nothing;
         };
-        return archive_preview(arke_core::archive::list(
-            archive,
-            reader,
-            ARCHIVE_ITEMS,
-            &decode,
-        ));
+        let listing = arke_core::archive::list(archive, reader, ARCHIVE_ITEMS, &decode);
+        // A zip that spans disks isn't readable from this one file: read it from the disk.
+        return archive_preview(match listing {
+            Err(arke_core::archive::ArchiveError::NotZip { .. }) if !remote => {
+                arke_core::archive::list_path(archive, path, ARCHIVE_ITEMS, &decode)
+            }
+            listing => listing,
+        });
     }
     // A plain gzip file: `.tar.gz` was listed above as an archive.
     if entry.extension() == "gz" {
@@ -825,12 +828,39 @@ impl PreviewPane {
         }));
     }
 
+    /// Lets go of the picture kept while the next item loaded (`Previewer::leaving`), from the
+    /// GPU atlas too.
+    fn release_leaving(&mut self, cx: &mut Context<Self>) {
+        if let Some(Preview {
+            body: PreviewBody::Image { image, .. },
+            ..
+        }) = self.previewer.leaving.take()
+        {
+            crate::media::drop_image_later(image, cx);
+        }
+    }
+
     /// Replace the preview and drop the old image from the GPU atlas so memory doesn't grow while
     /// browsing images.
     pub(super) fn set_preview(&mut self, preview: Option<Preview>, cx: &mut Context<Self>) {
         self.reset_text_selection();
         // A folder's size being worked out belongs to the item that goes.
         self.previewer.stop_folder_total();
+        // A picture going while the next item loads stays for Quick Look to draw meanwhile
+        // (#1184), also through several items stepped past quickly; anything else shown lets it go.
+        let loading = preview
+            .as_ref()
+            .is_some_and(|p| matches!(p.body, PreviewBody::Loading(_)));
+        let picture_shown = matches!(
+            self.preview.as_ref().map(|p| &p.body),
+            Some(PreviewBody::Image { .. })
+        );
+        if !loading || picture_shown {
+            self.release_leaving(cx);
+        }
+        if loading && picture_shown {
+            self.previewer.leaving = self.preview.take();
+        }
         match self.preview.take() {
             Some(Preview {
                 body: PreviewBody::Image { image, .. },
@@ -890,6 +920,8 @@ impl PreviewPane {
         };
         // Other text on screen: what was selected of the old is gone.
         self.reset_text_selection();
+        // What was loading is in: the picture kept on the stage meanwhile goes.
+        self.release_leaving(cx);
         let folder = matches!(data, PreviewData::Folder { .. });
         if let Some(preview) = self.preview.as_mut() {
             preview.body = match data {

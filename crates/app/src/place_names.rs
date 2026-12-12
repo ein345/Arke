@@ -148,6 +148,22 @@ pub(crate) fn drive_name(label: String) -> gpui::Div {
 pub(crate) fn rename_box(input: Entity<TextInput>) -> AnyElement {
     div()
         .debug_selector(|| "place-rename-box".to_owned())
+        // A press anywhere else ends the rename and keeps what was typed, also where nothing takes
+        // the keyboard (the sidebar's empty space, #1045).
+        .on_mouse_down_out({
+            let input = input.downgrade();
+            move |_, window, cx| {
+                let input = input.clone();
+                // After the press: what took the keyboard ended the rename already.
+                window.defer(cx, move |window, cx| {
+                    let _ = input.update(cx, |input, cx| {
+                        if gpui::Focusable::focus_handle(input, cx).is_focused(window) {
+                            cx.emit(crate::text_input::InputEvent::Confirm);
+                        }
+                    });
+                });
+            }
+        })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
@@ -221,6 +237,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
     fn keys_ignore_case_and_trailing_separators() {
         // A drive root is saved as older versions read it.
         assert_eq!(key(Path::new(r"Z:\")), "z:");
@@ -233,6 +250,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn only_drive_roots_have_a_letter() {
         assert_eq!(drive_letter(Path::new(r"z:\")), Some('Z'));
         assert_eq!(drive_letter(Path::new(r"Z:")), Some('Z'));
@@ -251,6 +269,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn a_custom_name_replaces_the_default_and_empty_restores_it() {
         let mut s = Settings::default();
         let drive = PathBuf::from(r"Z:\");
@@ -271,6 +290,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
     fn a_favorite_name_is_kept_apart_from_place_names() {
         let mut s = Settings::default();
         let folder = PathBuf::from(r"C:\Work\Reports");
@@ -288,6 +308,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn a_drive_keeps_its_letter_out_of_the_editable_name() {
         let place = Place {
             label: "docs (\\\\nas) (Z:)".into(),

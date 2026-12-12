@@ -370,6 +370,7 @@ impl Explorer {
         let rows = super::windows_menu::without_duplicates(
             part.entries,
             &menu.entries,
+            &settings.read(cx).settings.menu_pinned,
             &settings.read(cx).settings.menu_hidden,
         );
         if rows.is_empty() {

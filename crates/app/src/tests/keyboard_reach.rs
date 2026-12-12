@@ -4,7 +4,9 @@
 //! - a dialog or menu takes the keyboard when it opens: the focus is inside it;
 //! - Tab and Shift+Tab reach every control of a dialog and stay in it (an item of a list, a
 //!   toolbar or a group of choices is reached with the arrows once Tab is on its container);
-//! - Enter and Space press a focused button as a click does;
+//! - Enter and Space press a focused button as a click does, and the press is heard: the focus
+//!   moves, the button's own state changes, something opens or closes, or a message is read out
+//!   ([`Heard`]). A change elsewhere in the dialog is silent;
 //! - a list opens its item's menu with the menu key and with Shift+F10, and Enter does something
 //!   with the item;
 //! - a menu's arrows reach every item, and Esc gives the keyboard back;
@@ -81,6 +83,83 @@ fn signature(cx: &mut VisualTestContext) -> String {
         map.remove("active_descendant_focus");
     }
     json.to_string()
+}
+
+/// What a screen reader speaks of by itself. A press that leaves all of it as it was is silent,
+/// whatever else it changed on screen.
+#[derive(Debug, PartialEq)]
+struct Heard {
+    /// The focused element and what is read of it: its name, its value and its states.
+    focus: Option<(accesskit::NodeId, String)>,
+    /// The dialogs and menus open.
+    open: BTreeSet<accesskit::NodeId>,
+    /// The messages read out as they appear or change.
+    said: BTreeSet<(accesskit::NodeId, String)>,
+    windows: usize,
+}
+
+impl Heard {
+    fn now(cx: &mut VisualTestContext) -> Self {
+        let screen = Screen::read(cx);
+        let focus = screen.focused().map(|n| {
+            let read = [
+                "label",
+                "value",
+                "numeric_value",
+                "toggled",
+                "selected",
+                "expanded",
+                "disabled",
+            ]
+            .map(|fact| n.json()["aria"][fact].to_string());
+            (n.id(), read.join(" "))
+        });
+        let open = screen
+            .nodes()
+            .filter(|n| {
+                matches!(
+                    n.role(),
+                    "Dialog" | "AlertDialog" | "Application" | "Menu" | "ListBox"
+                )
+            })
+            .map(|n| n.id())
+            .collect();
+        let said = screen
+            .nodes()
+            .filter(|n| matches!(n.role(), "Status" | "Alert"))
+            // The status bar, read only when asked for.
+            .filter(|n| {
+                !["status-row", "status-row-a11y", "window-status"]
+                    .iter()
+                    .any(|id| n.made_as(id))
+            })
+            .map(|n| (n.id(), n.label().to_owned()))
+            .collect();
+        drop(screen);
+        Self {
+            focus,
+            open,
+            said,
+            windows: cx.cx.update(|cx| cx.windows().len()),
+        }
+    }
+
+    /// Whether going from `self` to `now` is heard: a message that only goes away isn't.
+    fn changed(&self, now: &Self) -> bool {
+        self.focus != now.focus
+            || self.open != now.open
+            || self.windows != now.windows
+            || now.said.difference(&self.said).next().is_some()
+    }
+}
+
+/// What pressing a button did.
+#[derive(Debug, PartialEq, Eq)]
+enum Pressed {
+    Nothing,
+    /// Something changed that a screen reader doesn't speak of.
+    Silent,
+    Heard,
 }
 
 /// The open dialog: the one holding the focus, else the last one in the tree.
@@ -761,20 +840,22 @@ fn check_dialog(
     // window goes too: the open ones all draw on every step, and Settings' are large.
     close_all(cx);
     close_windows(&mut cx.cx);
-    for target in pressable {
-        for key in ["enter", "space"] {
+    // Every control with Enter, then every one with Space: a choice Enter made is another by the
+    // time Space comes to it.
+    for key in ["enter", "space"] {
+        for target in &pressable {
             let (ws, cx) = fixture(&mut cx.cx);
-            let tabs = order.iter().position(|at| *at == target);
-            let pressed = press_in(surface, &ws, cx, &target, key, (tabs, controls.len()));
+            let tabs = order.iter().position(|at| at == target);
+            let pressed = press_in(surface, &ws, cx, target, key, (tabs, controls.len()));
             close_all(cx);
             close_windows(&mut cx.cx);
             match pressed {
-                Err(problem) => {
-                    problems.push(problem);
-                    break;
-                }
-                Ok(false) => problems.push(format!("{key} does nothing on {target}")),
-                Ok(true) => {}
+                Err(problem) => problems.push(problem),
+                Ok(Pressed::Nothing) => problems.push(format!("{key} does nothing on {target}")),
+                Ok(Pressed::Silent) => problems.push(format!(
+                    "a screen reader hears nothing when {key} presses {target}"
+                )),
+                Ok(Pressed::Heard) => {}
             }
         }
     }
@@ -783,9 +864,10 @@ fn check_dialog(
 
 /// Opens the dialog, presses Tab `tabs` times (as many as it took to reach `target` the first
 /// time; Tab by Tab up to `stops` more when an earlier press moved it, as picking a sort moves
-/// the radio group's stop) and presses `key` on it: whether that changed anything (`true` too
-/// when it isn't there: an earlier press changed a setting the dialog shows, as Icons in the
-/// view options does to the density's buttons).
+/// the radio group's stop) and presses `key` on it: what that did ([`Pressed::Heard`] too when it
+/// isn't there: an earlier press changed a setting the dialog shows, as Icons in the view options
+/// does to the density's buttons; and when it is the choice made already, which a press leaves as
+/// it is and a screen reader reads as chosen).
 fn press_in(
     surface: &Surface,
     ws: &Entity<Workspace>,
@@ -793,11 +875,11 @@ fn press_in(
     target: &str,
     key: &'static str,
     (tabs, stops): (Option<usize>, usize),
-) -> Result<bool, String> {
+) -> Result<Pressed, String> {
     let (_, controls) = open_dialog(surface, ws, cx)
         .map_err(|problem| format!("{problem} again to press {target}"))?;
     if !controls.iter().any(|(d, _)| d == target) {
-        return Ok(true);
+        return Ok(Pressed::Heard);
     }
     for _ in 0..tabs.unwrap_or(0) {
         cx.simulate_keystrokes("tab");
@@ -807,9 +889,21 @@ fn press_in(
     let forward = std::iter::repeat_n("tab", stops + 4);
     for step in forward.chain(std::iter::repeat_n("shift-tab", 2 * stops + 8)) {
         if focus_now(cx).is_some_and(|f| f.1 == target) {
-            let before = signature(cx);
+            let chosen = Screen::read(cx)
+                .focused()
+                .is_some_and(|n| n.role() == "RadioButton" && n.toggled() == Some("True"));
+            if chosen {
+                return Ok(Pressed::Heard);
+            }
+            let before = (signature(cx), Heard::now(cx));
             press(cx, key);
-            return Ok(signature(cx) != before);
+            return Ok(if before.1.changed(&Heard::now(cx)) {
+                Pressed::Heard
+            } else if signature(cx) != before.0 {
+                Pressed::Silent
+            } else {
+                Pressed::Nothing
+            });
         }
         cx.simulate_keystrokes(step);
         cx.run_until_parked();
@@ -1056,9 +1150,10 @@ fn check_results(
 }
 
 macro_rules! keyboard_reach_tests {
-    ($($test:ident => $name:literal,)*) => {
+    ($($(#[$attr:meta])* $test:ident => $name:literal,)*) => {
         $(
             #[gpui::test]
+            $(#[$attr])*
             fn $test(cx: &mut TestAppContext) {
                 let problems = check(surface($name), cx, Setup::Defaults);
                 assert!(problems.is_empty(), "\n{}", problems.join("\n"));
@@ -1071,6 +1166,7 @@ macro_rules! keyboard_reach_tests {
             use super::*;
             $(
                 #[gpui::test]
+                $(#[$attr])*
                 fn $test(cx: &mut TestAppContext) {
                     let problems = check(surface($name), cx, Setup::Changed);
                     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
@@ -1090,11 +1186,13 @@ macro_rules! keyboard_reach_tests {
 
 keyboard_reach_tests! {
     permanent_delete_by_keyboard => "permanent delete",
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     name_conflict_by_keyboard => "name conflict",
     network_drive_by_keyboard => "network drive",
     archive_password_by_keyboard => "archive password",
     empty_bin_by_keyboard => "empty the Recycle Bin",
     workspaces_by_keyboard => "workspaces",
+    #[cfg_attr(not(windows), ignore = "the uninstaller is Windows only")]
     remove_arke_by_keyboard => "remove Arke",
     reset_settings_by_keyboard => "reset settings",
     command_palette_by_keyboard => "command palette",
@@ -1104,7 +1202,9 @@ keyboard_reach_tests! {
     file_menu_by_keyboard => "file menu",
     home_menu_by_keyboard => "Home menu",
     recycle_menu_by_keyboard => "Recycle Bin menu",
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     sidebar_menu_by_keyboard => "sidebar menu",
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     path_bar_menu_by_keyboard => "path bar menu",
     file_list_by_keyboard => "file list",
     recycle_list_by_keyboard => "Recycle Bin list",
@@ -1207,6 +1307,7 @@ fn focused_control(cx: &mut VisualTestContext) -> (String, String) {
 /// F6 reaches the toast again; Tab and the arrows go round its buttons, and Enter on Close closes
 /// it and hands the keyboard back to the list.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_failed_operation_toast_takes_the_keyboard(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let dir_path = Path::new(r"C:\qf");

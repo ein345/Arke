@@ -1250,7 +1250,8 @@ impl Paint {
                     cx.notify();
                 }
             }))
-            .on_drag(
+            // The Shelf moves with the favorites (R-7): picked up, it went nowhere (#1027).
+            .when(item.orderable(), |d| d.on_drag(
                 DraggedPiece { item },
                 move |dragged: &DraggedPiece, grab, _, cx| {
                     reorder.lift(dragged.item, grab);
@@ -1267,7 +1268,7 @@ impl Paint {
                     });
                     cx.new(|_| PieceGhost { item })
                 },
-            );
+            ));
         self.mark(el, stop)
     }
 

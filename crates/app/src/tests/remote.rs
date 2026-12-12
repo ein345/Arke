@@ -526,11 +526,11 @@ fn copying_from_a_phone_downloads_nothing_and_pasting_downloads_with_progress() 
     assert!(matches!(result, Ok(OpOutcome::Done)), "{result:?}");
     assert!(undo.is_none());
     assert_eq!(
-        std::fs::read(dest.join(r"DCIM\a.jpg")).unwrap(),
+        std::fs::read(dest.join("DCIM").join("a.jpg")).unwrap(),
         b"jpeg bytes"
     );
     assert_eq!(
-        std::fs::read(dest.join(r"DCIM\Camera\c.jpg")).unwrap(),
+        std::fs::read(dest.join("DCIM").join("Camera").join("c.jpg")).unwrap(),
         b"camera bytes"
     );
     assert_eq!(
@@ -564,6 +564,66 @@ fn copying_from_a_phone_downloads_nothing_and_pasting_downloads_with_progress() 
         .unwrap();
     let (files, _) = shell.clipboard_files().unwrap().unwrap();
     assert_eq!(files.paths, [other]);
+}
+
+/// A folder moved to a server with a folder link in it, which isn't followed: what can be copied
+/// is, and the original stays, with the reason. Without one it goes to the Recycle Bin.
+#[test]
+fn a_moved_folder_with_a_link_in_it_stays() {
+    use crate::shell::{Landing, Placed, SettledOp};
+    let (tmp, _tmp) = temp_dir("links");
+    let root = tmp.join("root");
+    std::fs::create_dir(&root).unwrap();
+    for folder in ["linked", "plain"] {
+        std::fs::create_dir(tmp.join(folder)).unwrap();
+        std::fs::write(tmp.join(folder).join("a.txt"), "a").unwrap();
+    }
+    let link = tmp.join("linked").join("link");
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(tmp.join("plain"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "junction");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(tmp.join("plain"), &link).unwrap();
+    let (url, remotes) = crate::remote_shell::tests::server(&root, &tmp.join("cache"));
+    let inner = Arc::new(FakeShell::default());
+    let shell =
+        crate::remote_shell::RemoteShell::new(Arc::clone(&inner) as Arc<dyn Shell>, remotes);
+    let placed = |name: &str| Placed {
+        source: tmp.join(name),
+        folder: url.to_path(),
+        landing: Landing::Free,
+    };
+    let op = SettledOp {
+        items: vec![placed("linked"), placed("plain")],
+        ..SettledOp::plain(FileOp::Move {
+            sources: vec![tmp.join("linked"), tmp.join("plain")],
+            dest: url.to_path(),
+        })
+    };
+    let (result, _) =
+        shell.file_op_settled(&op, None, &Arc::new(crate::shell::OpProgress::default()));
+    let Err(ShellError::Items { failed }) = result else {
+        panic!("the link is reported: {result:?}");
+    };
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].path, tmp.join("linked"));
+    assert!(
+        root.join("linked").join("a.txt").is_file() && root.join("plain").join("a.txt").is_file()
+    );
+    assert_eq!(
+        inner.ops(),
+        [FileOp::Delete {
+            paths: vec![tmp.join("plain")],
+            recycle: true,
+        }]
+    );
 }
 
 /// A program moved cut remote items out of a folder (#529): every pane showing that folder

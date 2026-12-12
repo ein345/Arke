@@ -33,7 +33,7 @@ GPU-rendered, written in Rust, one small exe.</p>
 </div>
 
 > [!IMPORTANT]
-> Arke is published only here on [GitHub Releases](https://github.com/Koimsurai/Arke/releases) and through the [Scoop bucket](https://github.com/Koimsurai/scoop-bucket). Other download sites, including `arke-explorer.com`, aren't run by me, and their files don't match the official releases. Every release lists SHA-256 checksums to check against, and Arke never asks for administrator rights when it first starts.
+> Arke is published only here on [GitHub Releases](https://github.com/Koimsurai/Arke/releases) and through the [Scoop bucket](https://github.com/Koimsurai/scoop-bucket), with a mirror on [SourceForge](https://sourceforge.net/projects/arke/). Other download sites aren't run by me, and their files don't match the official releases; `arke-explorer.com` and `github.com/arke-file-explorer` [serve malware](https://github.com/Koimsurai/Arke/issues/1034). Every release lists SHA-256 checksums to check against, and Arke never asks for administrator rights when it first starts.
 
 <table align="center">
   <tr>
@@ -187,8 +187,8 @@ These come up often and are settled; [the reasons and what to use instead](docs/
 
 **Settings › About and updates › Report a problem** fills in an issue with your versions, the main
 settings and the latest log lines, with your account, computer, server and file names taken out. If
-Arke won't start, the log is `%LOCALAPPDATA%\Arke\arke.log`. Ideas and wording corrections are welcome
-as [issues](https://github.com/Koimsurai/Arke/issues) too.
+Arke won't start, the log is `%LOCALAPPDATA%\Arke\arke.log` (on Linux, `~/.local/state/arke/arke.log`).
+Ideas and wording corrections are welcome as [issues](https://github.com/Koimsurai/Arke/issues) too.
 
 ## Building from source
 
@@ -201,6 +201,14 @@ cargo nextest run --workspace  # tests
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions and the release process,
 [docs/architecture.md](docs/architecture.md) how the code is laid out.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/). Committers, reviewers and approvers:
+[Koimsurai](https://github.com/Koimsurai). Only exes built by this repository's release workflow on
+GitHub Actions from a tagged commit are signed, and each release is approved by hand before it is
+signed.
 
 ## Privacy
 
@@ -226,3 +234,5 @@ The name comes from Greek myth: Arke is the twin sister of Iris, both winged mes
 
 [AGPL-3.0](LICENSE). Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), the
 dependencies' license texts in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

@@ -33,7 +33,7 @@ Rendu par GPU, écrit en Rust, un seul petit exe.</p>
 </div>
 
 > [!IMPORTANT]
-> Arke n'est publié qu'ici, sur [GitHub Releases](https://github.com/Koimsurai/Arke/releases), et dans le [bucket Scoop](https://github.com/Koimsurai/scoop-bucket). Les autres sites de téléchargement, dont `arke-explorer.com`, ne sont pas gérés par moi et leurs fichiers ne correspondent pas aux versions officielles. Chaque version est accompagnée de sommes de contrôle SHA-256 pour vérifier, et Arke ne demande jamais les droits d'administrateur au premier lancement.
+> Arke n'est publié qu'ici, sur [GitHub Releases](https://github.com/Koimsurai/Arke/releases), et dans le [bucket Scoop](https://github.com/Koimsurai/scoop-bucket), avec un miroir sur [SourceForge](https://sourceforge.net/projects/arke/). Les autres sites de téléchargement ne sont pas gérés par moi et leurs fichiers ne correspondent pas aux versions officielles ; `arke-explorer.com` et `github.com/arke-file-explorer` [diffusent des logiciels malveillants](https://github.com/Koimsurai/Arke/issues/1034). Chaque version est accompagnée de sommes de contrôle SHA-256 pour vérifier, et Arke ne demande jamais les droits d'administrateur au premier lancement.
 
 <table align="center">
   <tr>
@@ -216,6 +216,15 @@ cargo nextest run --workspace  # tests
 [CONTRIBUTING.md](CONTRIBUTING.md) décrit les conventions et le processus de publication,
 [docs/architecture.md](docs/architecture.md) l'organisation du code (tous deux en anglais).
 
+## Politique de signature du code
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/) (signature de code gratuite fournie par SignPath.io,
+certificat délivré par la SignPath Foundation). Commits, relecture et approbation :
+[Koimsurai](https://github.com/Koimsurai). Seuls les exe compilés par le workflow de publication de ce
+dépôt sur GitHub Actions à partir d'un commit étiqueté sont signés, et chaque version est approuvée à
+la main avant d'être signée.
+
 ## Confidentialité
 
 Arke ne collecte ni n'envoie aucune donnée vous concernant ou concernant vos fichiers. Il ne se
@@ -243,3 +252,5 @@ Le nom vient de la mythologie grecque : Arke est la sœur jumelle d'Iris, toutes
 [AGPL-3.0](LICENSE). Les mentions relatives aux tiers sont dans
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), les textes des licences des dépendances dans
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

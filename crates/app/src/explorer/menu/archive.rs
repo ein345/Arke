@@ -325,7 +325,7 @@ impl Explorer {
                 }
             };
             let done = work(shell.as_ref(), &progress, ops.as_ref());
-            let _ = tx.send(done);
+            crate::finish_first::deliver(&tx, done);
         });
         cx.notify();
     }
@@ -571,9 +571,10 @@ mod compress_name_tests {
 
     #[test]
     fn several_items_take_the_folder_name() {
-        let targets = items(&[r"C:\Work\Report\a.txt", r"C:\Work\Report\b.txt"]);
+        let dir = Path::new("Work").join("Report");
+        let targets = vec![(dir.join("a.txt"), false), (dir.join("b.txt"), false)];
         assert_eq!(
-            zip_stem_for_selection(Path::new(r"C:\Work\Report"), &targets).as_deref(),
+            zip_stem_for_selection(&dir, &targets).as_deref(),
             Some("Report")
         );
     }

@@ -33,7 +33,7 @@ GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 </div>
 
 > [!IMPORTANT]
-> Arke 只在 [GitHub Releases](https://github.com/Koimsurai/Arke/releases) 和 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket) 發布。其他下載站（包括 `arke-explorer.com`）都不是我經營的，上面的檔案也和官方版本不一致。每個版本都附有 SHA-256 校驗值可以核對；官方的 Arke 第一次啟動時也不會要求系統管理員權限。
+> Arke 只在 [GitHub Releases](https://github.com/Koimsurai/Arke/releases) 和 [Scoop bucket](https://github.com/Koimsurai/scoop-bucket) 發布，[SourceForge](https://sourceforge.net/projects/arke/) 上有鏡像。其他下載站都不是我經營的，上面的檔案也和官方版本不一致；`arke-explorer.com` 和 `github.com/arke-file-explorer` [提供的檔案帶有木馬](https://github.com/Koimsurai/Arke/issues/1034)。每個版本都附有 SHA-256 校驗值可以核對；官方的 Arke 第一次啟動時也不會要求系統管理員權限。
 
 <table align="center">
   <tr>
@@ -184,6 +184,11 @@ cargo nextest run --workspace  # 測試
 
 開發慣例與發版流程見 [CONTRIBUTING.md](CONTRIBUTING.md)，程式架構見 [docs/architecture.md](docs/architecture.md)（皆為英文）。
 
+## 程式碼簽章政策
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/)（由 SignPath.io 免費提供程式碼簽章，憑證由 SignPath Foundation 核發）。提交、審查與核准：[Koimsurai](https://github.com/Koimsurai)。只有本 repo 的 GitHub Actions 發版流程從 tag 建置出的 exe 會被簽章，而且每個版本簽章前都經過人工核准。
+
 ## 隱私
 
 Arke 不會收集或傳送任何關於你或你的檔案的資料。它只會在這些時候連網：到 GitHub 檢查新版本（可以關閉）、下載新版，以及連到你自己開啟的網路位置（[詳細說明](docs/system-changes.md#network-access)，英文）。
@@ -203,3 +208,5 @@ Arke 登上了[阮一峰《科技愛好者週刊》第 420 期](https://www.ruan
 
 [AGPL-3.0](LICENSE)。第三方授權聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，相依套件的授權條款見
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

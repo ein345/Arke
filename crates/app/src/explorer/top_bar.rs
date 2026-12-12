@@ -44,12 +44,39 @@ use super::scope::Scope;
 use super::{Explorer, ExplorerEvent, FocusFilter, GoUp};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::chrome::ChromeExt as _;
 use crate::layout::{
     BarPlace, Item,
     marks::{self, Mark},
 };
 use crate::theme;
 use crate::workspace::TooltipBelowExt as _;
+
+/// Set while this Arke runs as administrator beside a desktop that doesn't (#955). It never
+/// becomes the resident Arke, so every folder another program opens as administrator gets a window
+/// of its own: [`admin_mark`] says so.
+pub(crate) struct AdminAlone;
+
+impl gpui::Global for AdminAlone {}
+
+/// Windows' shield in the title row, which says on hover that Arke runs as administrator and what
+/// that means.
+fn admin_mark() -> AnyElement {
+    let text = t!("title.admin");
+    div()
+        .id("admin-mark")
+        .debug_selector(|| "admin-mark".to_owned())
+        .a11y(gpui::Role::Image, text.to_string())
+        .relative()
+        .flex_none()
+        .size(theme::h_ctl())
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(crate::components::uac_shield(theme::icon()))
+        .tooltip_below(text.into_owned())
+        .into_any_element()
+}
 
 /// The tab strip is drawn in the title bar (tabs on top, placed there): the window draws the
 /// title row, and the search is in each pane's path box.
@@ -75,16 +102,48 @@ pub(crate) fn tabs_in_title_bar_of(settings: &crate::settings::Settings) -> bool
 struct PathBoxSlot {
     path: Rc<Cell<Bounds<Pixels>>>,
     bar: Rc<Cell<Bounds<Pixels>>>,
-    title: Rc<Cell<Option<(Pixels, Pixels)>>>,
+    title: Rc<Cell<Option<TitlePlace>>>,
 }
 
 impl gpui::Global for PathBoxSlot {}
 
+/// Where a folder tab drew its search box in the title row, and how wide the row and the window
+/// were then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TitlePlace {
+    /// From the row's start.
+    inset: Pixels,
+    width: Pixels,
+    row: Pixels,
+    window: Pixels,
+}
+
 /// Where a page's own title row puts its search box: as far into the row (from where the page's
 /// name starts) and as wide as a folder tab's search box was drawn last, so switching between
 /// them leaves it in place. `None` before a folder's title row was drawn.
-pub(crate) fn title_search_place(cx: &gpui::App) -> Option<(Pixels, Pixels)> {
-    cx.try_global::<PathBoxSlot>()?.title.get()
+///
+/// A window resized on a page since (maximized there) has a wider or narrower row than the
+/// folder's was: the box keeps to its middle as the folder's would, at the width the folder's
+/// would have at rest, rather than stay where the old row had it.
+pub(crate) fn title_search_place(window: &Window, cx: &gpui::App) -> Option<(Pixels, Pixels)> {
+    let place = cx.try_global::<PathBoxSlot>()?.title.get()?;
+    Some(place.resized(window.viewport_size().width))
+}
+
+impl TitlePlace {
+    /// The place in a window `window` wide, the row wider or narrower by as much.
+    fn resized(self, window: Pixels) -> (Pixels, Pixels) {
+        let grown = window - self.window;
+        if grown == px(0.) {
+            return (self.inset, self.width);
+        }
+        let rest = |row: Pixels| (row * SEARCH_SHARE).clamp(search_rest_min(), search_rest_max());
+        let row = (self.row + grown).max(px(0.));
+        let at_rest = (self.width - rest(self.row)).abs() < px(0.5);
+        let width = if at_rest { rest(row) } else { self.width };
+        let inset = self.inset + (grown - (width - self.width)) / 2.;
+        (inset.max(px(0.)), width)
+    }
 }
 
 /// How wide a page's name is drawn in its title row (strong, at the row's text size).
@@ -398,7 +457,12 @@ impl Explorer {
             });
             // Where the pages put their search box in their own title row (`title_search_place`).
             if let Some(lead) = lead {
-                let place = (middle.left() - row.left() + lead, width);
+                let place = TitlePlace {
+                    inset: middle.left() - row.left() + lead,
+                    width,
+                    row: row.size.width,
+                    window: window.viewport_size().width,
+                };
                 cx.default_global::<PathBoxSlot>().title.set(Some(place));
             }
             controls.push(
@@ -427,6 +491,7 @@ impl Explorer {
                     .map(IntoElement::into_any_element),
             );
         }
+        controls.extend(cx.has_global::<AdminAlone>().then(admin_mark));
         // The window buttons and the space after them, which the bands above and below the
         // controls leave alone (maximized, the buttons reach up to the screen edge).
         let caption_w = theme::h_ctl() * 3. + theme::s_2() * 2. + theme::s_8();
@@ -457,13 +522,19 @@ impl Explorer {
     }
 
     /// The operations button (the progress ring and its list) for the window's own title row,
-    /// with the tab strip in the title bar (`workspace/title_bar.rs`); none without jobs.
+    /// with the tab strip in the title bar (`workspace/title_bar.rs`), and [`admin_mark`]; none
+    /// without jobs or the mark.
     pub(crate) fn render_title_ops(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.render_op_center(window, cx)
+        let ops = self.render_op_center(window, cx);
+        if !cx.has_global::<AdminAlone>() {
+            return ops;
+        }
+        let both = div().flex().flex_none().items_center().gap(theme::s_2());
+        Some(both.children(ops).child(admin_mark()).into_any_element())
     }
 
     /// Folder toolbar when the tabs occupy the window title row.
@@ -493,8 +564,8 @@ impl Explorer {
             .into_any_element()
     }
 
-    /// Empty title bar between controls: drags the window and maximizes on double click (the
-    /// system handles both through the caption hit test); right click opens the window menu.
+    /// Empty title bar between controls: drags the window and maximizes on double click
+    /// (`chrome::ChromeExt::caption_area`); right click opens the window menu.
     ///
     /// Only ever a sibling of controls: the system asks GPUI about the topmost window control
     /// area under the pointer, so a drag area around a control would take its clicks.
@@ -506,7 +577,7 @@ impl Explorer {
             .id(id)
             .flex_none()
             .h_full()
-            .window_control_area(gpui::WindowControlArea::Drag)
+            .caption_area(gpui::WindowControlArea::Drag)
             // Click on empty title bar space ends path editing (not consumed, so the window still
             // drags).
             .on_mouse_down(

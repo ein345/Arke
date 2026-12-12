@@ -239,6 +239,10 @@ pub struct IndexStatus {
     pub live: bool,
     /// A rebuild is due but deferred because resources are tight (queries use the previous index).
     pub waiting: bool,
+    /// Changes are seen as they happen in only part of the folders: the system's limit on
+    /// watched folders ran out (Linux without the background service). The rest catches up at
+    /// the next walk.
+    pub partial: bool,
 }
 
 /// Why a whole root is walked (or listed from the MFT) again; logged with every rebuild so a
@@ -300,8 +304,11 @@ pub struct IndexService {
 struct Shared {
     fs: Arc<dyn Fs>,
     opts: IndexOptions,
-    /// Build rules (from `opts`).
-    rules: BuildRules,
+    /// Build rules: from `opts`, then as [`IndexService::set_excluded`] changed them.
+    rules: RwLock<Arc<BuildRules>>,
+    /// Rules the next rebuild starts with: until then changes are recorded by the rules the
+    /// current index was built with, so it stays right.
+    next_rules: Mutex<Option<Arc<BuildRules>>>,
     index: RwLock<Option<Arc<Index>>>,
     overlay: Mutex<Overlay>,
     progress: BuildProgress,
@@ -369,6 +376,11 @@ struct Shared {
     skipped: Mutex<SkippedChanges>,
     /// The folder watcher works: attached to every watched root, and no events lost since.
     watch_alive: AtomicBool,
+    /// The watcher covers only part of some root ([`WatchEvent::Partial`]): changes elsewhere wait
+    /// for a walk. The next walk tries to watch everything again.
+    ///
+    /// [`WatchEvent::Partial`]: crate::fs::WatchEvent::Partial
+    watch_partial: AtomicBool,
     /// Bumped each time the watcher is attached to every watched root.
     watch_epoch: std::sync::atomic::AtomicU64,
     /// `watch_epoch` when the current index's walk started with the watcher working (0: the
@@ -455,7 +467,8 @@ impl IndexService {
     ) -> Self {
         let shared = Arc::new(Shared {
             fs,
-            rules: opts.rules(),
+            rules: RwLock::new(Arc::new(opts.rules())),
+            next_rules: Mutex::new(None),
             opts,
             index: RwLock::new(None),
             overlay: Mutex::new(Overlay::default()),
@@ -494,6 +507,7 @@ impl IndexService {
             narrow: Mutex::new(Narrows::default()),
             skipped: Mutex::new(SkippedChanges::default()),
             watch_alive: AtomicBool::new(false),
+            watch_partial: AtomicBool::new(false),
             watch_epoch: std::sync::atomic::AtomicU64::new(0),
             fresh_epoch: std::sync::atomic::AtomicU64::new(0),
             last_full_walk: Mutex::new(None),
@@ -593,12 +607,31 @@ impl IndexService {
             scanning,
             live,
             waiting: self.shared.deferred.load(Ordering::Relaxed),
+            partial: self.shared.watch_partial.load(Ordering::Relaxed),
         }
     }
 
     /// Rewalks (no-op if a build is already running).
     pub fn rebuild(&self) {
         self.shared.request_build(Rebuild::Requested);
+    }
+
+    /// Changes the folders left out of the index. It is rebuilt for that in the background while
+    /// the current one keeps answering; a change while one is being built follows it.
+    pub fn set_excluded(&self, excluded: Vec<PathBuf>) {
+        let shared = &self.shared;
+        let mut next = shared.next_rules.lock();
+        let latest = next.clone().unwrap_or_else(|| shared.rules());
+        let rules = BuildRules {
+            excluded,
+            ..(*latest).clone()
+        };
+        if rules.fingerprint() == latest.fingerprint() {
+            return;
+        }
+        *next = Some(Arc::new(rules));
+        drop(next);
+        shared.request_build(Rebuild::SettingsChanged);
     }
 
     /// Times the recorded changes were folded into the index instead of a rebuild.

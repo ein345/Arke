@@ -133,6 +133,7 @@ fn home_favorites_reorder_by_drag(cx: &mut TestAppContext) {
 /// A click on a Home card follows "Single click to open" like the recent files: with it off, one
 /// click only picks the card and a double click opens it; with it on, one click opens (#426).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn home_cards_follow_the_single_click_setting(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
     let fs = FakeFs::new();
@@ -297,6 +298,7 @@ fn home_cards_reorder_like_the_tiles(cx: &mut TestAppContext) {
 /// A favorite that has a custom folder icon (#274) shows it on its Home card, as its sidebar tile
 /// does: the icon is asked for at the size the card draws it, not left to the plain folder glyph.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "desktop.ini folder icons")]
 fn home_cards_show_a_favorites_custom_icon(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -351,6 +353,7 @@ fn home_cards_show_a_favorites_custom_icon(cx: &mut TestAppContext) {
 /// #808: with the sidebar collapsed, a favorite with a custom folder icon (#274) shows it in the
 /// column of icons too, asked for at the size drawn there, as on its tile.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "desktop.ini folder icons")]
 fn the_collapsed_sidebar_shows_a_favorites_custom_icon(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -396,4 +399,117 @@ fn the_collapsed_sidebar_shows_a_favorites_custom_icon(cx: &mut TestAppContext) 
         refresh(cx);
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Ejecting a USB drive from its card on Home: when the drive is in use the notice says so on
+/// Home itself, which covers the folder's list where notices otherwise show. It offers Retry, by
+/// Arke again, and "Eject with Windows", by the shell's own eject, which asks Windows whether to
+/// force it: Arke never does.
+#[gpui::test]
+fn a_failed_eject_from_home_is_said_on_home(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", vec![dir("a")]);
+    fs.insert_dir(r"E:\", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(Place {
+        label: "USB Drive (E:)".into(),
+        path: PathBuf::from(r"E:\"),
+        kind: PlaceKind::Drive {
+            remote: false,
+            space: Some((1, 2)),
+        },
+    });
+    shell.ejectable.lock().push(PathBuf::from(r"E:\"));
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", |v| {
+        loaded(r"C:\w")(v) && v.places.len() > 1
+    });
+    open_home(cx, false);
+    refresh(cx);
+    side_menus::right_click(cx, "home-card USB Drive (E:)");
+    side_menus::pick(cx, &t!("sidebar.eject"));
+    let wait_for = |cx: &mut VisualTestContext, done: &dyn Fn(&mut VisualTestContext) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(cx) {
+            if Instant::now() >= deadline {
+                let text = view.read_with(cx, |v, _| v.notice.text.clone());
+                panic!("not as expected; the pane's notice: {text:?}");
+            }
+            refresh(cx);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait_for(cx, &|cx| cx.debug_bounds("toast-notice-action-1").is_some());
+    let labels = view.read_with(cx, |v, _| {
+        v.notice
+            .actions
+            .iter()
+            .map(|a| a.label.to_string())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        labels,
+        [
+            t!("toast.retry").into_owned(),
+            t!("eject.with_windows").into_owned()
+        ]
+    );
+    let press = |cx: &mut VisualTestContext, selector: &'static str| {
+        let at = cx.debug_bounds(selector).expect("drawn").center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    press(cx, "toast-notice-action-0");
+    wait_for(cx, &|_| shell.ejects.lock().len() == 2);
+    wait_for(cx, &|cx| cx.debug_bounds("toast-notice-action-1").is_some());
+    press(cx, "toast-notice-action-1");
+    wait_for(cx, &|_| !shell.windows_ejects.lock().is_empty());
+    assert_eq!(*shell.windows_ejects.lock(), [PathBuf::from(r"E:\")]);
+    assert_eq!(shell.ejects.lock().len(), 2, "Arke didn't try again itself");
+}
+
+/// Where the shell has no eject of its own to hand a drive in use over to (Linux: udisks only
+/// says it is busy), the notice offers Retry alone, never "Eject with Windows".
+#[gpui::test]
+fn a_drive_in_use_offers_only_retry_without_a_system_eject(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", vec![dir("a")]);
+    fs.insert_dir(r"E:\", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    shell
+        .no_windows_eject
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    shell.extra_places.lock().push(Place {
+        label: "USB Drive (E:)".into(),
+        path: PathBuf::from(r"E:\"),
+        kind: PlaceKind::Drive {
+            remote: false,
+            space: Some((1, 2)),
+        },
+    });
+    shell.ejectable.lock().push(PathBuf::from(r"E:\"));
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", |v| {
+        loaded(r"C:\w")(v) && v.places.len() > 1
+    });
+    open_home(cx, false);
+    refresh(cx);
+    side_menus::right_click(cx, "home-card USB Drive (E:)");
+    side_menus::pick(cx, &t!("sidebar.eject"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while cx.debug_bounds("toast-notice-action-0").is_none() {
+        assert!(Instant::now() < deadline, "the notice offers Retry");
+        refresh(cx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let labels = view.read_with(cx, |v, _| {
+        v.notice
+            .actions
+            .iter()
+            .map(|a| a.label.to_string())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(labels, [t!("toast.retry").into_owned()]);
 }

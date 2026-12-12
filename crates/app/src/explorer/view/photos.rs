@@ -452,7 +452,7 @@ impl Explorer {
             let key = if allowed {
                 MediaKey::sized(&dir, entry, px)
             } else {
-                MediaKey::type_icon(entry)
+                MediaKey::unread(&dir, entry, thumbnails)
             };
             key.map(|k| k.with_icon_px(icon_px))
         };
@@ -720,7 +720,10 @@ fn is_picture(image: &RenderImage, icon: Pixels, scale: f32) -> bool {
     let size = image.size(0);
     let icon_px = crate::media::icon_source_px(f32::from(icon), scale);
     let pixels = |v: i32| u32::try_from(v).unwrap_or(0);
-    pixels(size.width.0) > icon_px || pixels(size.height.0) > icon_px
+    // A photo's preview standing in for its thumbnail is one however small it is.
+    pixels(size.width.0) > icon_px
+        || pixels(size.height.0) > icon_px
+        || crate::media::is_preview(image)
 }
 
 /// An icon in the middle of its tile.

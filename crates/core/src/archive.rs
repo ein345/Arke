@@ -3,6 +3,7 @@
 //!
 //! No RAR decoder is linked: the UnRAR license isn't AGPL-compatible, and libarchive's own RAR
 //! reader is only used as the copy Windows ships (archiveint.dll, or tar.exe on older systems).
+//! Split sets (`x.7z.001`, `x.zip.001`, and `x.zip` with `x.z01`...) are read as one file (`split`).
 //! Every format's entries go through the same `safe_relative_path` and `write_new_file` below, so
 //! the rules are the same for all of them.
 //!
@@ -29,9 +30,12 @@ mod bsdtar;
 #[cfg(windows)]
 mod libarchive;
 mod sevenz;
+mod split;
 mod system;
 mod zip_parallel;
 mod zstd;
+
+use split::Source;
 
 /// Why an archive could not be extracted, compressed or listed.
 ///
@@ -62,6 +66,12 @@ pub enum ArchiveError {
         /// Underlying error.
         #[source]
         source: io::Error,
+    },
+    /// A part of a split archive (`x.7z.002`, `x.z01`...) isn't there.
+    #[error("{}", t!("archive.missing_part", name = .path.display()))]
+    MissingPart {
+        /// The part that is missing.
+        path: PathBuf,
     },
     /// An extracted file could not be written.
     #[error("{}", t!("archive.write_failed", path = .path.display(), error = .source))]
@@ -301,6 +311,10 @@ const MAX_VOLUMES: u32 = 9999;
 
 /// Case-insensitive suffix match (`get` avoids slicing inside a multibyte char).
 fn suffix_len(name: &str) -> Option<(usize, ArchiveKind)> {
+    if let Some(split) = byte_split(name) {
+        // The set is opened from its first volume; the others aren't offered on their own.
+        return (split.number == 1).then_some((split.suffix_len, split.kind));
+    }
     let (len, kind) = SUFFIXES.iter().find_map(|(suffix, kind)| {
         let start = name.len().checked_sub(suffix.len())?;
         name.get(start..)?
@@ -315,6 +329,45 @@ fn suffix_len(name: &str) -> Option<(usize, ArchiveKind)> {
         return (part.number == 1).then_some((len + part.suffix_len, kind));
     }
     Some((len, kind))
+}
+
+/// The `.001` in `name.7z.001` or `name.zip.001`: 7-Zip's "split to volumes", one archive cut
+/// into pieces.
+#[derive(Debug, PartialEq, Eq)]
+struct ByteSplit {
+    kind: ArchiveKind,
+    /// Length of `.7z.001`.
+    suffix_len: usize,
+    /// Length of the name up to the volume number.
+    prefix_len: usize,
+    /// Number of digits (`001` → 3), kept when naming the next volumes.
+    width: usize,
+    number: u32,
+}
+
+/// A plain `x.001` isn't one: it has to say what the pieces make.
+fn byte_split(name: &str) -> Option<ByteSplit> {
+    let dot = name.rfind('.')?;
+    let digits = &name[dot + 1..];
+    if !(3..=6).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let stem = &name[..dot];
+    let (inner, kind) = [(".7z", ArchiveKind::SevenZip), (".zip", ArchiveKind::Zip)]
+        .into_iter()
+        .find(|(inner, _)| {
+            stem.len()
+                .checked_sub(inner.len())
+                .and_then(|start| stem.get(start..))
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(inner))
+        })?;
+    Some(ByteSplit {
+        kind,
+        suffix_len: inner.len() + 1 + digits.len(),
+        prefix_len: dot + 1,
+        width: digits.len(),
+        number: digits.parse().ok()?,
+    })
 }
 
 /// The `.partN` in `name.partN.rar` (the stem passed here has `.rar` removed).
@@ -345,6 +398,10 @@ fn rar_part(stem: &str) -> Option<RarPart> {
 }
 
 /// Byte range of the last run of ASCII digits in `stem` (at most 9 digits, so it fits a `u64`).
+#[cfg_attr(
+    all(not(windows), not(test)),
+    expect(dead_code, reason = "RAR sets open through libarchive, Windows only")
+)]
 fn last_digit_run(stem: &str) -> Option<(usize, usize)> {
     let bytes = stem.as_bytes();
     let end = bytes.iter().rposition(u8::is_ascii_digit)? + 1;
@@ -358,6 +415,10 @@ fn last_digit_run(stem: &str) -> Option<(usize, usize)> {
 /// Every volume of the RAR set starting at `first` (`x.part1.rar`, `x.part2.rar`... or the older
 /// `x.rar`, `x.r00`, `x.r01`...), in order and stopping at the first missing one. Just `first` for a
 /// single-volume archive.
+#[cfg_attr(
+    all(not(windows), not(test)),
+    expect(dead_code, reason = "RAR sets open through libarchive, Windows only")
+)]
 fn rar_volumes(first: &Path) -> Vec<PathBuf> {
     let mut out = vec![first.to_path_buf()];
     let Some(name) = first.file_name().and_then(|n| n.to_str()) else {
@@ -477,7 +538,7 @@ pub fn extract(
         source,
     })?;
     match kind {
-        ArchiveKind::Zip => extract_zip(file, archive, dest, opts),
+        ArchiveKind::Zip => extract_zip(Source::open(file, archive, kind)?, archive, dest, opts),
         ArchiveKind::Tar => {
             let total = file.metadata().map_or(0, |m| m.len());
             extract_tar(CountingReader::new(file), total, dest, opts)
@@ -489,7 +550,7 @@ pub fn extract(
             let gz = flate2::read::GzDecoder::new(counting);
             extract_tar_with_counter(gz, &|| read.load(Ordering::Relaxed), total, dest, opts)
         }
-        ArchiveKind::SevenZip => sevenz::extract(file, dest, opts),
+        ArchiveKind::SevenZip => sevenz::extract(Source::open(file, archive, kind)?, dest, opts),
         ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
             // Opened above only to report a missing or locked file the same way for every kind.
             drop(file);
@@ -997,7 +1058,14 @@ pub fn list_path(
         path: path.to_path_buf(),
         source,
     })?;
-    list(kind, BufReader::new(file), max, decode_legacy)
+    // Split sets are read as one file. The other kinds go through `Source` too, so the zip and 7z
+    // readers aren't compiled a second time for a plain file.
+    let source = if matches!(kind, ArchiveKind::Zip | ArchiveKind::SevenZip) {
+        Source::open(file, path, kind)?
+    } else {
+        Source::Plain(file)
+    };
+    list(kind, BufReader::new(source), max, decode_legacy)
 }
 
 /// Lists archive contents without extracting. zip and 7z read only their directory; tar
@@ -1158,8 +1226,106 @@ impl Written {
     }
 }
 
+/// Where entries go in a destination that may hold things already: never into or over a link that
+/// is there. The destination itself may be one.
+struct Places<'a> {
+    dest: &'a Path,
+    /// What the destination held at the start, ASCII lowercase: an entry under any other name
+    /// needs no look at the disk.
+    there: std::collections::HashSet<String>,
+    /// The last folder found to be no link, so its other entries only look at themselves.
+    plain: std::cell::RefCell<Option<PathBuf>>,
+}
+
+impl<'a> Places<'a> {
+    fn new(dest: &'a Path) -> Self {
+        let there = fs::read_dir(dest).map_or_default(|items| {
+            items
+                .flatten()
+                .map(|item| item.file_name().to_string_lossy().to_ascii_lowercase())
+                .collect()
+        });
+        Self {
+            dest,
+            there,
+            plain: std::cell::RefCell::default(),
+        }
+    }
+
+    /// [`safe_relative_path`] of an entry, unless something on the way there is a link.
+    fn relative(&self, raw: &[u8], decode_legacy: &dyn Fn(&[u8]) -> String) -> Option<PathBuf> {
+        safe_relative_path(raw, decode_legacy).filter(|rel| self.clear(rel))
+    }
+
+    fn clear(&self, rel: &Path) -> bool {
+        let Some(first) = rel.iter().next().map(|n| n.to_string_lossy()) else {
+            return true;
+        };
+        // Windows finds an item by its short name (`LONGNA~1`) too, and has case rules of its own
+        // for other letters: those are looked up.
+        let listed = first.is_ascii() && !first.contains('~');
+        if listed && !self.there.contains(&first.to_ascii_lowercase()) {
+            return true;
+        }
+        let link = |path: &Path| fs::symlink_metadata(path).map(|m| m.is_symlink());
+        let parent = rel.parent().unwrap_or(rel);
+        if self.plain.borrow().as_deref() != Some(parent) {
+            let mut at = self.dest.to_path_buf();
+            for name in parent {
+                at.push(name);
+                match link(&at) {
+                    Ok(true) => return false,
+                    Ok(false) => {}
+                    // Not there yet, so nothing below it is either.
+                    Err(_) => return true,
+                }
+            }
+            *self.plain.borrow_mut() = Some(parent.to_path_buf());
+        }
+        !link(&self.dest.join(rel)).unwrap_or(false)
+    }
+}
+
+/// How much room is left for the user on the drive holding an existing folder. Core can't ask the
+/// system, so the app says how ([`set_free_space`]); not knowing never stops an extraction.
+static FREE_SPACE: std::sync::OnceLock<fn(&Path) -> Option<u64>> = std::sync::OnceLock::new();
+
+/// Tells extraction how to learn the room left on a drive (the app, once at startup).
+pub fn set_free_space(free_space: fn(&Path) -> Option<u64>) {
+    let _ = FREE_SPACE.set(free_space);
+}
+
+/// Room an extraction leaves on its drive: it stops rather than fill the drive, which would leave
+/// Windows and every other program without room.
+const SPACE_RESERVE: u64 = 256 * 1024 * 1024;
+/// How often the room left is asked about while writing: each thread after this many bytes,
+/// whichever entries they went to. Asking for every one of many small files would slow them down.
+const SPACE_CHECK_EVERY: u64 = 64 * 1024 * 1024;
+
+thread_local! {
+    /// Bytes this thread wrote since it last asked about the room left.
+    static SINCE_SPACE_CHECK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether the drive holding `dir` has room for `more` bytes and [`SPACE_RESERVE`] besides;
+/// `true` when that isn't known.
+fn has_room(dir: &Path, more: u64) -> bool {
+    FREE_SPACE
+        .get()
+        .and_then(|free_space| free_space(dir))
+        .is_none_or(|free| free >= more.saturating_add(SPACE_RESERVE))
+}
+
+/// The system's "disk full" error, in the system's words.
+fn disk_full() -> io::Error {
+    /// `ERROR_DISK_FULL` on Windows, `ENOSPC` elsewhere.
+    const DISK_FULL: i32 = if cfg!(windows) { 112 } else { 28 };
+    io::Error::from_raw_os_error(DISK_FULL)
+}
+
 /// Writes a file, skipping it if the destination exists. `expected`: the entry's size, when the
-/// archive states it reliably; fewer bytes means it broke off.
+/// archive states it reliably; fewer bytes means it broke off, more that it isn't what it says.
+/// Stops when the drive would be left without room ([`has_room`]).
 fn write_new_file(
     path: &Path,
     mut reader: impl Read,
@@ -1172,6 +1338,15 @@ fn write_new_file(
             path: parent.to_path_buf(),
             source,
         })?;
+        // A big entry is asked about before it starts; smaller ones as they are written.
+        if expected.is_some_and(|size| size >= SPACE_CHECK_EVERY)
+            && !has_room(parent, expected.unwrap_or(0))
+        {
+            return Err(ArchiveError::Write {
+                path: path.to_path_buf(),
+                source: disk_full(),
+            });
+        }
     }
     // create_new: atomic create-if-absent, never overwrites the user's file.
     let file = match File::options().write(true).create_new(true).open(path) {
@@ -1212,6 +1387,7 @@ fn copy_entry(
     let mut out = BufWriter::new(file);
     let mut buf = vec![0u8; 256 * 1024];
     let mut written = 0u64;
+    let dir = path.parent().unwrap_or(path);
     loop {
         if cancelled(opts) {
             return Ok(false);
@@ -1222,6 +1398,27 @@ fn copy_entry(
         })?;
         if n == 0 {
             break;
+        }
+        if expected.is_some_and(|size| written + n as u64 > size) {
+            return Err(ArchiveError::Read {
+                path: path.to_path_buf(),
+                source: io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the item is bigger than the archive says",
+                ),
+            });
+        }
+        let since = SINCE_SPACE_CHECK.get() + n as u64;
+        if since >= SPACE_CHECK_EVERY {
+            SINCE_SPACE_CHECK.set(0);
+            if !has_room(dir, 0) {
+                return Err(ArchiveError::Write {
+                    path: path.to_path_buf(),
+                    source: disk_full(),
+                });
+            }
+        } else {
+            SINCE_SPACE_CHECK.set(since);
         }
         out.write_all(&buf[..n])
             .map_err(|source| ArchiveError::Write {
@@ -1279,14 +1476,16 @@ impl ZipOutcome {
 }
 
 fn extract_zip(
-    file: File,
+    source: Source,
     archive: &Path,
     dest: &Path,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
-    let mut zip = zip::ZipArchive::new(BufReader::new(file))
+    let reopen = source.reopen_handle(archive);
+    let mut zip = zip::ZipArchive::new(BufReader::new(source))
         .map_err(|source| ArchiveError::NotZip { source })?;
     let mut progress = ExtractProgress::default();
+    let places = Places::new(dest);
     let entries: Vec<ZipEntryInfo> = (0..zip.len())
         .map(|i| {
             let Ok(entry) = zip.by_index_data(i) else {
@@ -1301,7 +1500,7 @@ fn extract_zip(
             ZipEntryInfo {
                 encrypted: entry.encrypted() && !entry.is_dir(),
                 method,
-                rel: safe_relative_path(entry.name_raw(), opts.decode_legacy),
+                rel: places.relative(entry.name_raw(), opts.decode_legacy),
                 dir: entry.is_dir(),
             }
         })
@@ -1319,7 +1518,7 @@ fn extract_zip(
     (opts.progress)(progress);
     let workers = zip_parallel::workers(&entries, opts.workers);
     if workers > 1 {
-        return zip_parallel::extract(zip, archive, &entries, dest, opts, progress, workers);
+        return zip_parallel::extract(zip, &reopen, &entries, dest, opts, progress, workers);
     }
     let mut summary = ExtractSummary::default();
     for (i, info) in entries.iter().enumerate() {
@@ -1468,13 +1667,14 @@ fn extract_tar_with_counter(
     let entries = archive
         .entries()
         .map_err(|source| ArchiveError::NotTar { source })?;
+    let places = Places::new(dest);
     for entry in entries {
         if cancelled(opts) {
             summary.cancelled = true;
             return Ok(summary);
         }
         let mut entry = entry.map_err(|source| ArchiveError::CorruptTar { source })?;
-        let Some(rel) = safe_relative_path(&entry.path_bytes(), opts.decode_legacy) else {
+        let Some(rel) = places.relative(&entry.path_bytes(), opts.decode_legacy) else {
             summary.skipped_unsafe += 1;
             continue;
         };
@@ -1543,6 +1743,7 @@ mod tests {
     mod flatten;
     mod formats;
     mod parallel;
+    mod split_sets;
 
     /// Tests run only in their own folder under %TEMP%, deleted afterwards (also when a test
     /// panics). The second field is what deletes it.
@@ -2391,6 +2592,7 @@ mod tests {
     }
 
     /// One pax record (`LEN key=value\n`, where LEN counts the whole record).
+    #[cfg(windows)]
     fn pax_record(key: &str, value: &str) -> Vec<u8> {
         let body = format!(" {key}={value}\n");
         let mut len = body.len() + 1;
@@ -2403,6 +2605,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     enum Item<'a> {
         Dir(&'a str),
         File(&'a str, &'a [u8]),
@@ -2410,6 +2613,7 @@ mod tests {
     }
 
     /// A pax tar whose names are UTF-8 pax records (what tar.exe and libarchive read as Unicode).
+    #[cfg(windows)]
     fn write_pax_tar(path: &Path, items: &[Item<'_>]) {
         let mut builder = tar::Builder::new(File::create(path).unwrap());
         for item in items {
@@ -2445,6 +2649,7 @@ mod tests {
         builder.into_inner().unwrap().flush().unwrap();
     }
 
+    #[cfg(windows)]
     fn sample_pax_tar(path: &Path, extra_files: usize) {
         let bodies: Vec<(String, Vec<u8>)> = (0..extra_files)
             .map(|i| (format!("bulk/file_{i}.txt"), vec![b'x'; 10_000]))

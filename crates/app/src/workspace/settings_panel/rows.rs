@@ -87,6 +87,8 @@ pub(in crate::workspace) struct Ui {
     pub(super) view: WeakEntity<SettingsPanel>,
     pub(super) viewport: gpui::Size<gpui::Pixels>,
     pub(super) list_scroll: UniformListScrollHandle,
+    /// The scrollbar of that list.
+    pub(super) list_scrollbar: crate::scrollbar::ScrollbarDrag,
     /// The open dropdown puts its list here.
     pub(super) panel: Rc<std::cell::RefCell<Option<PanelBuilder>>>,
     /// Every dropdown records where its button is.
@@ -276,18 +278,24 @@ pub(super) fn row_with(
 }
 
 /// A row whose choices are drawn under its title rather than beside it (the theme's tiles, the
-/// accent's swatches): the title row as [`card`] with nothing on its right but its "↺", and
-/// `body` under it, lined up with the title.
+/// accent's swatches): the title row as [`card`] with the name of the `chosen` one on its right,
+/// where the choices don't show their names, and `body` under it, lined up with the title.
 pub(super) fn row_over(
     icon: Icon,
     title: impl Into<SharedString>,
     desc: Option<Cow<'static, str>>,
+    chosen: Option<String>,
     body: AnyElement,
 ) -> AnyElement {
+    let chosen = div()
+        .text_size(theme::fs_12())
+        .text_color(theme::text_muted())
+        .children(chosen)
+        .into_any_element();
     div()
         .flex()
         .flex_col()
-        .child(card(icon, title, desc, div().into_any_element()))
+        .child(card(icon, title, desc, chosen))
         .child(
             div()
                 .pl(theme::s_16() + icon_col() + theme::s_16())
@@ -605,6 +613,7 @@ pub(in crate::workspace) fn choice_with<T: Copy + PartialEq + 'static>(
     };
     let row = std::rc::Rc::new(row);
     let list_scroll = ui.list_scroll.clone();
+    let list_scrollbar = std::rc::Rc::clone(&ui.list_scrollbar);
     // At least as wide as its button, like a Windows combo box, so the edges it is lined up with
     // match.
     let min_w = ui
@@ -620,6 +629,7 @@ pub(in crate::workspace) fn choice_with<T: Copy + PartialEq + 'static>(
             // Only the rows in view are built, each in its own font.
             let height = (theme::h_ctl_md() * count as f32).min(dropdown_max_h() - theme::s_8());
             div()
+                .relative()
                 .w(font_list_w())
                 .child(
                     uniform_list((id, usize::MAX - 3), count, move |range, _, _| {
@@ -630,6 +640,11 @@ pub(in crate::workspace) fn choice_with<T: Copy + PartialEq + 'static>(
                     .track_scroll(&list_scroll)
                     .h(height),
                 )
+                // The same scrollbar as the other long lists, over the rows.
+                .child(crate::scrollbar::scrollbar(
+                    list_scroll.0.borrow().base_handle.clone(),
+                    std::rc::Rc::clone(&list_scrollbar),
+                ))
                 .into_any_element()
         } else {
             div()

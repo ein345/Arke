@@ -33,7 +33,7 @@ GPU-gerendert, in Rust geschrieben, eine kleine exe.</p>
 </div>
 
 > [!IMPORTANT]
-> Arke wird nur hier auf [GitHub Releases](https://github.com/Koimsurai/Arke/releases) und über den [Scoop-Bucket](https://github.com/Koimsurai/scoop-bucket) veröffentlicht. Andere Download-Seiten, auch `arke-explorer.com`, werden nicht von mir betrieben, und ihre Dateien stimmen nicht mit den offiziellen Releases überein. Zu jedem Release gibt es SHA-256-Prüfsummen zum Abgleichen, und Arke verlangt beim ersten Start nie Administratorrechte.
+> Arke wird nur hier auf [GitHub Releases](https://github.com/Koimsurai/Arke/releases) und über den [Scoop-Bucket](https://github.com/Koimsurai/scoop-bucket) veröffentlicht, mit einem Spiegel auf [SourceForge](https://sourceforge.net/projects/arke/). Andere Download-Seiten werden nicht von mir betrieben, und ihre Dateien stimmen nicht mit den offiziellen Releases überein; `arke-explorer.com` und `github.com/arke-file-explorer` [verbreiten Schadsoftware](https://github.com/Koimsurai/Arke/issues/1034). Zu jedem Release gibt es SHA-256-Prüfsummen zum Abgleichen, und Arke verlangt beim ersten Start nie Administratorrechte.
 
 <table align="center">
   <tr>
@@ -213,6 +213,15 @@ cargo nextest run --workspace  # tests
 [CONTRIBUTING.md](CONTRIBUTING.md) enthält die Konventionen und den Release-Prozess,
 [docs/architecture.md](docs/architecture.md) den Aufbau des Codes (beide auf Englisch).
 
+## Code-Signing-Richtlinie
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/) (kostenlose Code-Signierung von SignPath.io, Zertifikat
+ausgestellt von der SignPath Foundation). Commits, Review und Freigabe:
+[Koimsurai](https://github.com/Koimsurai). Signiert werden nur exe-Dateien, die der Release-Workflow
+dieses Repositorys auf GitHub Actions aus einem getaggten Commit baut, und jede Version wird vor dem
+Signieren von Hand freigegeben.
+
 ## Datenschutz
 
 Arke erhebt oder sendet keine Daten über Sie oder Ihre Dateien. Es geht nur online, um auf GitHub
@@ -241,3 +250,5 @@ geflügelte Götterboten.
 [AGPL-3.0](LICENSE). Hinweise zu Drittanbietern stehen in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), die Lizenztexte der Abhängigkeiten in
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

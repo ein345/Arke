@@ -1,7 +1,7 @@
 _version: 2
 # UI text: the settings page (settings.*, the shortcuts, menu and backup pages, uninstall, reports).
 # The UI text is split by topic over the files of this folder; rust-i18n reads them all. To add a
-# language, add a line under each key in every file (e.g. ja: ...) and map it in win::locale_for.
+# language, add a line under each key in every file (e.g. ja: ...) and map it in arke_platform::locale::locale_for.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
 settings.title:
@@ -214,16 +214,16 @@ tint.accent:
   fr: "Comme l'accentuation"
   ko: "강조 색에 맞춤"
 tint.paper:
-  en: Like the file list
-  zh-TW: 與檔案清單相同
-  zh-CN: 与文件列表相同
-  de: Wie die Dateiliste
-  es: Igual que la lista de archivos
-  pt-BR: Igual à lista de arquivos
-  ja: ファイル一覧と同じ
-  ru: "Как список файлов"
-  fr: "Comme la liste de fichiers"
-  ko: "파일 목록과 같게"
+  en: Sidebar like the files area
+  zh-TW: 側邊欄與檔案區同色
+  zh-CN: 侧边栏与文件区同色
+  de: Seitenleiste wie Dateibereich
+  es: Barra lateral como los archivos
+  pt-BR: Barra lateral como os arquivos
+  ja: サイドバーをファイル領域と同じ色に
+  ru: "Боковая панель как область файлов"
+  fr: "Barre latérale comme les fichiers"
+  ko: "사이드바를 파일 영역과 같은 색으로"
 settings.theme_gray:
   en: Dark gray
   zh-TW: 深灰
@@ -1545,16 +1545,16 @@ settings.one_tab_per_folder:
   fr: "Un onglet par dossier"
   ko: "폴더당 탭 1개"
 settings.new_tab:
-  en: "When you press Ctrl+T"
-  zh-TW: "按 Ctrl+T 時"
-  zh-CN: "按 Ctrl+T 时"
-  de: "Bei Strg+T"
-  es: "Al pulsar Ctrl+T"
-  pt-BR: "Ao pressionar Ctrl+T"
-  ja: "Ctrl+T を押したとき"
-  ru: "При нажатии Ctrl+T"
-  fr: "Quand vous appuyez sur Ctrl+T"
-  ko: "Ctrl+T를 누를 때"
+  en: "When you press Ctrl+T or +"
+  zh-TW: "按 Ctrl+T 或「+」時"
+  zh-CN: "按 Ctrl+T 或“+”时"
+  de: "Bei Strg+T oder „+“"
+  es: "Al pulsar Ctrl+T o «+»"
+  pt-BR: "Ao pressionar Ctrl+T ou “+”"
+  ja: "Ctrl+T または「+」を押したとき"
+  ru: "При нажатии Ctrl+T или «+»"
+  fr: "Quand vous appuyez sur Ctrl+T ou « + »"
+  ko: "Ctrl+T 또는 +를 누를 때"
 settings.new_tab_box:
   en: Go to folder
   zh-TW: 前往資料夾
@@ -1827,9 +1827,31 @@ settings.start:
   es: Las ventanas nuevas abren en
   pt-BR: Novas janelas abrem em
   ja: 新しいウィンドウで開く場所
-  ru: "Новые окна открываются в"
+  ru: "При открытии окна показывать"
   fr: "Les nouvelles fenêtres s'ouvrent sur"
   ko: "새 창에서 열 위치"
+settings.keep_running_alone:
+  en: "Not while Arke runs as administrator or as another account: it then quits with its last window"
+  zh-TW: "以系統管理員或其他帳號執行時不適用：關掉最後一個視窗就會結束"
+  zh-CN: "以管理员或其他账户运行时不适用：关闭最后一个窗口就会退出"
+  de: "Nicht, solange Arke als Administrator oder unter einem anderen Konto läuft: Es beendet sich dann mit dem letzten Fenster"
+  es: "No mientras Arke se ejecute como administrador o con otra cuenta: entonces se cierra con su última ventana"
+  pt-BR: "Não enquanto o Arke roda como administrador ou com outra conta: ele fecha junto com a última janela"
+  ja: "管理者または別のアカウントで実行中は使えません。最後のウィンドウを閉じると終了します"
+  ru: "Не работает, пока Arke запущен от имени администратора или другой учётной записи: он закрывается вместе с последним окном"
+  fr: "Pas tant qu'Arke s'exécute en tant qu'administrateur ou sous un autre compte : il se ferme alors avec sa dernière fenêtre"
+  ko: "관리자나 다른 계정으로 실행 중일 때는 적용되지 않습니다. 마지막 창을 닫으면 종료됩니다"
+settings.start_words:
+  en: "startup, session, restore, reopen, previous tabs, last tabs"
+  zh-TW: "啟動, 開啟時, 工作階段, 還原, 恢復, 上次的分頁"
+  zh-CN: "启动, 打开时, 会话, 还原, 恢复, 上次的标签页"
+  de: "Start, Sitzung, wiederherstellen, letzte Tabs"
+  es: "inicio, sesión, restaurar, reabrir, pestañas anteriores"
+  pt-BR: "inicialização, sessão, restaurar, reabrir, guias anteriores"
+  ja: "起動, セッション, 復元, 前回のタブ"
+  ru: "запуск, при запуске, сеанс, сессия, восстановить, вкладки"
+  fr: "démarrage, session, restaurer, rouvrir, onglets précédents"
+  ko: "시작, 세션, 복원, 이전 탭"
 settings.start_home:
   en: User folder
   zh-TW: 使用者資料夾
@@ -1838,7 +1860,7 @@ settings.start_home:
   es: Carpeta de usuario
   pt-BR: Pasta do usuário
   ja: ユーザーフォルダー
-  ru: "Папке пользователя"
+  ru: "Папку пользователя"
   fr: "Dossier utilisateur"
   ko: "사용자 폴더"
 settings.start_last:
@@ -1849,7 +1871,7 @@ settings.start_last:
   es: Última ubicación
   pt-BR: Último local
   ja: 前回の場所
-  ru: "Последнем расположении"
+  ru: "Последнее расположение"
   fr: "Dernier emplacement"
   ko: "마지막 위치"
 settings.search:
@@ -2293,27 +2315,27 @@ settings.dates:
   fr: "Format de date"
   ko: "날짜 형식"
 settings.dates_short:
-  en: "Short (Today 07:49)"
-  zh-TW: "簡短（今天 07:49）"
-  zh-CN: "简短（今天 07:49）"
-  de: Kurz (Heute 07:49)
-  es: Corto (Hoy 07:49)
-  pt-BR: Curto (Hoje 07:49)
-  ja: 短い (今日 07:49)
-  ru: "Краткий (Сегодня 07:49)"
-  fr: "Court (Aujourd'hui 07:49)"
-  ko: "짧게 (오늘 07:49)"
+  en: "Short (%{example})"
+  zh-TW: "簡短（%{example}）"
+  zh-CN: "简短（%{example}）"
+  de: "Kurz (%{example})"
+  es: "Corto (%{example})"
+  pt-BR: "Curto (%{example})"
+  ja: "短い (%{example})"
+  ru: "Краткий (%{example})"
+  fr: "Court (%{example})"
+  ko: "짧게 (%{example})"
 settings.dates_full:
-  en: "Full (2026/11/11 07:49)"
-  zh-TW: "完整（2026/11/11 07:49）"
-  zh-CN: "完整（2026/11/11 07:49）"
-  de: Vollständig (11.11.2026 07:49)
-  es: Completo (11/11/2026 07:49)
-  pt-BR: Completo (11/11/2026 07:49)
-  ja: 完全 (2026/11/11 07:49)
-  ru: "Полный (11.11.2026 07:49)"
-  fr: "Complet (11/11/2026 07:49)"
-  ko: "전체 (2026/11/11 07:49)"
+  en: "Full (%{example})"
+  zh-TW: "完整（%{example}）"
+  zh-CN: "完整（%{example}）"
+  de: "Vollständig (%{example})"
+  es: "Completo (%{example})"
+  pt-BR: "Completo (%{example})"
+  ja: "完全 (%{example})"
+  ru: "Полный (%{example})"
+  fr: "Complet (%{example})"
+  ko: "전체 (%{example})"
 settings.size_units:
   en: "File size units"
   zh-TW: "檔案大小單位"
@@ -2369,6 +2391,63 @@ settings.autostart_desc:
   ru: "Ждет в фоне без окна"
   fr: "Attend en arrière-plan sans fenêtre"
   ko: "창 없이 백그라운드에서 대기합니다"
+settings.autostart_linux:
+  en: "Start when I log in"
+  zh-TW: "登入時啟動"
+  zh-CN: "登录时启动"
+  de: Beim Anmelden starten
+  es: Iniciar al iniciar sesión
+  pt-BR: Iniciar quando eu entrar
+  ja: ログイン時に起動
+  ru: "Запускать при входе в систему"
+  fr: "Démarrer à l'ouverture de session"
+  ko: "로그인할 때 시작"
+settings.start_menu_linux:
+  en: "Show Arke in the application menu"
+  zh-TW: "在應用程式選單顯示 Arke"
+  zh-CN: "在应用程序菜单中显示 Arke"
+  de: Arke im Anwendungsmenü anzeigen
+  es: Mostrar Arke en el menú de aplicaciones
+  pt-BR: Mostrar o Arke no menu de aplicativos
+  ja: アプリケーション メニューに Arke を表示
+  ru: "Показывать Arke в меню приложений"
+  fr: "Afficher Arke dans le menu des applications"
+  ko: "애플리케이션 메뉴에 Arke 표시"
+# Arke's entry in the Linux application menu (its desktop file): what kind of program it is, what
+# it does, and the action that opens a new window.
+settings.menu_entry_kind:
+  en: "File Manager"
+  zh-TW: "檔案管理員"
+  zh-CN: "文件管理器"
+  de: "Dateimanager"
+  es: "Gestor de archivos"
+  pt-BR: "Gerenciador de arquivos"
+  ja: "ファイルマネージャー"
+  ru: "Файловый менеджер"
+  fr: "Gestionnaire de fichiers"
+  ko: "파일 관리자"
+settings.menu_entry_comment:
+  en: "Browse and manage your files"
+  zh-TW: "瀏覽與管理檔案"
+  zh-CN: "浏览和管理文件"
+  de: "Dateien durchsuchen und verwalten"
+  es: "Explora y administra tus archivos"
+  pt-BR: "Navegue e gerencie seus arquivos"
+  ja: "ファイルを閲覧して管理します"
+  ru: "Просмотр файлов и управление ими"
+  fr: "Parcourir et gérer vos fichiers"
+  ko: "파일을 탐색하고 관리합니다"
+settings.menu_entry_new_window:
+  en: "New Window"
+  zh-TW: "開新視窗"
+  zh-CN: "新建窗口"
+  de: "Neues Fenster"
+  es: "Nueva ventana"
+  pt-BR: "Nova janela"
+  ja: "新しいウィンドウ"
+  ru: "Новое окно"
+  fr: "Nouvelle fenêtre"
+  ko: "새 창"
 settings.tray:
   en: "Show icon in the notification area"
   zh-TW: "在通知區域顯示圖示"
@@ -2380,6 +2459,17 @@ settings.tray:
   ru: "Показывать значок в области уведомлений"
   fr: "Afficher l'icône dans la zone de notification"
   ko: "알림 영역에 아이콘 표시"
+settings.tray_missing:
+  en: "This desktop shows no notification area icons right now. GNOME needs its AppIndicator extension; the icon appears as soon as there is one."
+  zh-TW: "這個桌面目前沒有顯示通知區域圖示。GNOME 需要 AppIndicator 擴充功能；一旦有了，圖示就會出現。"
+  zh-CN: "这个桌面目前没有显示通知区域图标。GNOME 需要 AppIndicator 扩展；一旦有了，图标就会出现。"
+  de: "Dieser Desktop zeigt derzeit keine Symbole im Infobereich. GNOME braucht dafür die AppIndicator-Erweiterung; das Symbol erscheint, sobald es einen Infobereich gibt."
+  es: "Este escritorio no muestra ahora iconos en el área de notificación. GNOME necesita su extensión AppIndicator; el icono aparece en cuanto haya una."
+  pt-BR: "Esta área de trabalho não mostra ícones na área de notificação no momento. O GNOME precisa da extensão AppIndicator; o ícone aparece assim que houver uma."
+  ja: "このデスクトップは現在、通知領域のアイコンを表示していません。GNOME には AppIndicator 拡張機能が必要です。表示できるようになると、アイコンが現れます。"
+  ru: "Сейчас этот рабочий стол не показывает значки в области уведомлений. Для GNOME нужно расширение AppIndicator; значок появится, как только область уведомлений станет доступна."
+  fr: "Ce bureau n'affiche pas d'icônes dans la zone de notification pour le moment. GNOME a besoin de son extension AppIndicator ; l'icône apparaît dès qu'il y en a une."
+  ko: "이 데스크톱은 지금 알림 영역 아이콘을 표시하지 않습니다. GNOME에는 AppIndicator 확장이 필요하며, 사용할 수 있게 되면 아이콘이 나타납니다."
 settings.keep_running:
   en: "Keep running after closing windows"
   zh-TW: "關閉視窗後繼續在背景執行"
@@ -2391,6 +2481,17 @@ settings.keep_running:
   ru: "Продолжать работу после закрытия окон"
   fr: "Continuer à s'exécuter après la fermeture des fenêtres"
   ko: "창을 닫아도 계속 실행"
+settings.keep_running_takeover:
+  en: "Turning this off also stops opening folders in Arke"
+  zh-TW: "關閉後，也會停止用 Arke 開啟資料夾"
+  zh-CN: "关闭后，也会停止用 Arke 打开文件夹"
+  de: "Ohne diese Option werden Ordner auch nicht mehr in Arke geöffnet"
+  es: "Si lo desactiva, las carpetas también dejarán de abrirse en Arke"
+  pt-BR: "Ao desativar, as pastas também deixam de abrir no Arke"
+  ja: "オフにすると、フォルダーを Arke で開く機能もオフになります"
+  ru: "Если выключить, папки также перестанут открываться в Arke"
+  fr: "Si vous désactivez cette option, les dossiers ne s'ouvriront plus dans Arke"
+  ko: "끄면 폴더를 Arke에서 여는 기능도 꺼집니다"
 settings.keep_running_desc:
   en: "Opens faster next time"
   zh-TW: "下次開啟更快"
@@ -2589,6 +2690,17 @@ settings.fast_copy:
   ru: "Быстрое копирование"
   fr: "Copie rapide"
   ko: "빠른 복사"
+settings.fast_copy_desc:
+  en: "Copies several files at once on local SSDs; Windows handles the rest"
+  zh-TW: "在本機 SSD 上同時複製多個檔案，其他情況交給 Windows"
+  zh-CN: "在本机 SSD 上同时复制多个文件，其他情况交给 Windows"
+  de: "Kopiert auf lokalen SSDs mehrere Dateien gleichzeitig; den Rest übernimmt Windows"
+  es: "Copia varios archivos a la vez en SSD locales; Windows se encarga del resto"
+  pt-BR: "Copia vários arquivos ao mesmo tempo em SSDs locais; o Windows cuida do resto"
+  ja: "ローカル SSD では複数のファイルを同時にコピーし、それ以外は Windows に任せます"
+  ru: "Копирует несколько файлов одновременно на локальных SSD; остальное делает Windows"
+  fr: "Copie plusieurs fichiers à la fois sur les SSD locaux ; Windows s'occupe du reste"
+  ko: "로컬 SSD에서는 여러 파일을 동시에 복사하고 나머지는 Windows가 처리합니다"
 settings.language_zh:
   en: "繁體中文"
   zh-TW: "繁體中文"
@@ -2707,7 +2819,7 @@ settings.start_session:
   es: Últimas pestañas
   pt-BR: Últimas guias
   ja: 前回のタブ
-  ru: "Последние вкладки"
+  ru: "Вкладки прошлого сеанса"
   fr: "Derniers onglets"
   ko: "마지막 탭"
 settings.confirm_recycle:
@@ -2831,6 +2943,18 @@ settings.about_tagline:
   ru: "Быстрый проводник для Windows"
   fr: "Un explorateur de fichiers rapide pour Windows"
   ko: "Windows용 빠른 파일 탐색기"
+# The same line on Linux.
+settings.about_tagline_linux:
+  en: A fast file explorer for Linux
+  zh-TW: 快速的 Linux 檔案管理員
+  zh-CN: 快速的 Linux 文件管理器
+  de: Ein schneller Dateimanager für Linux
+  es: Un explorador de archivos rápido para Linux
+  pt-BR: Um explorador de arquivos rápido para Linux
+  ja: Linux 向けの高速なファイル マネージャー
+  ru: "Быстрый файловый менеджер для Linux"
+  fr: "Un explorateur de fichiers rapide pour Linux"
+  ko: "Linux용 빠른 파일 관리자"
 settings.version_line:
   en: "Version %{version}"
   zh-TW: "版本 %{version}"
@@ -2952,6 +3076,28 @@ settings.service_outdated:
   ru: "Установлена с другой версией Arke, поэтому в ней нет улучшений этой версии. Обновите ее; требуется разрешение администратора."
   fr: "Installé avec une autre version d'Arke, il ne bénéficie donc pas des améliorations de cette version. Mettez-le à jour pour qu'il corresponde ; nécessite l'approbation d'un administrateur."
   ko: "다른 버전의 Arke로 설치되어 이 버전의 개선 사항이 반영되지 않습니다. 업데이트하여 맞추세요. 관리자 승인이 필요합니다."
+settings.service_from_config:
+  en: "On NixOS, your system's configuration turns this on: import the NixOS module of Arke's flake (github:Koimsurai/arke-packages) and set programs.arke.searchService.enable = true."
+  zh-TW: "在 NixOS 上，這要在系統設定裡開啟：匯入 Arke 的 flake（github:Koimsurai/arke-packages）的 NixOS 模組，並設定 programs.arke.searchService.enable = true。"
+  zh-CN: "在 NixOS 上，这要在系统配置里开启：导入 Arke 的 flake（github:Koimsurai/arke-packages）的 NixOS 模块，并设置 programs.arke.searchService.enable = true。"
+  de: "Unter NixOS schaltet die Systemkonfiguration dies ein: Importieren Sie das NixOS-Modul von Arkes Flake (github:Koimsurai/arke-packages) und setzen Sie programs.arke.searchService.enable = true."
+  es: "En NixOS, esto se activa en la configuración del sistema: importe el módulo de NixOS del flake de Arke (github:Koimsurai/arke-packages) y establezca programs.arke.searchService.enable = true."
+  pt-BR: "No NixOS, isto é ativado na configuração do sistema: importe o módulo NixOS do flake do Arke (github:Koimsurai/arke-packages) e defina programs.arke.searchService.enable = true."
+  ja: "NixOS では、システムの設定でオンにします。Arke の flake（github:Koimsurai/arke-packages）の NixOS モジュールをインポートし、programs.arke.searchService.enable = true を設定してください。"
+  ru: "В NixOS это включается в конфигурации системы: импортируйте модуль NixOS из flake Arke (github:Koimsurai/arke-packages) и задайте programs.arke.searchService.enable = true."
+  fr: "Sous NixOS, cela s'active dans la configuration du système : importez le module NixOS du flake d'Arke (github:Koimsurai/arke-packages) et définissez programs.arke.searchService.enable = true."
+  ko: "NixOS에서는 시스템 구성에서 켭니다. Arke flake(github:Koimsurai/arke-packages)의 NixOS 모듈을 가져오고 programs.arke.searchService.enable = true로 설정하세요."
+settings.service_by_config:
+  en: Set in your system's configuration
+  zh-TW: 由系統設定決定
+  zh-CN: 由系统配置决定
+  de: In der Systemkonfiguration festgelegt
+  es: Definido en la configuración del sistema
+  pt-BR: Definido na configuração do sistema
+  ja: システムの設定で決まります
+  ru: "Задаётся в конфигурации системы"
+  fr: "Défini dans la configuration du système"
+  ko: "시스템 구성에서 설정됨"
 settings.service_update:
   en: Update
   zh-TW: 更新
@@ -3216,17 +3362,39 @@ settings.search_scope:
   ru: "Диски"
   fr: "Lecteurs"
   ko: "드라이브"
-settings.search_scope_desc:
-  en: "To leave out a folder, right-click it › Exclude from PC search"
-  zh-TW: "要排除資料夾：在它上面按右鍵 →「從整台電腦搜尋排除」"
-  zh-CN: "要排除文件夹：右键单击它 →“从整台电脑搜索中排除”"
-  de: Um einen Ordner auszulassen, mit der rechten Maustaste anklicken › Aus PC-Suche ausschließen
-  es: Para dejar fuera una carpeta, haga clic derecho en ella › Excluir de la búsqueda del equipo
-  pt-BR: Para deixar uma pasta de fora, clique com o botão direito › Excluir da pesquisa do computador
-  ja: フォルダーを除外するには、右クリック › PC の検索から除外
-  ru: "Чтобы исключить папку, щелкните ее правой кнопкой › Исключить из поиска по компьютеру"
-  fr: "Pour laisser de côté un dossier, faites un clic droit dessus › Exclure de la recherche du PC"
-  ko: "폴더를 제외하려면 마우스 오른쪽 단추로 클릭 › 내 PC 검색에서 제외"
+settings.search_exclude:
+  en: "Exclude a folder"
+  zh-TW: "排除資料夾"
+  zh-CN: "排除文件夹"
+  de: Ordner ausschließen
+  es: Excluir una carpeta
+  pt-BR: Excluir uma pasta
+  ja: フォルダーを除外
+  ru: "Исключить папку"
+  fr: "Exclure un dossier"
+  ko: "폴더 제외"
+settings.search_exclude_hint:
+  en: "Folder name or path"
+  zh-TW: "資料夾名稱或路徑"
+  zh-CN: "文件夹名称或路径"
+  de: Ordnername oder Pfad
+  es: Nombre o ruta de la carpeta
+  pt-BR: Nome ou caminho da pasta
+  ja: フォルダー名またはパス
+  ru: "Имя папки или путь"
+  fr: "Nom ou chemin du dossier"
+  ko: "폴더 이름 또는 경로"
+settings.search_exclude_none:
+  en: "No folder found to exclude"
+  zh-TW: "找不到可以排除的資料夾"
+  zh-CN: "找不到可以排除的文件夹"
+  de: Kein Ordner zum Ausschließen gefunden
+  es: No se encontró ninguna carpeta para excluir
+  pt-BR: Nenhuma pasta encontrada para excluir
+  ja: 除外できるフォルダーが見つかりません
+  ru: "Нет папок для исключения"
+  fr: "Aucun dossier à exclure trouvé"
+  ko: "제외할 폴더를 찾을 수 없습니다"
 settings.search_network_readd:
   en: "Add back"
   zh-TW: "加回"
@@ -4233,6 +4401,18 @@ settings.group_windows_shell:
   ru: "Windows"
   fr: "Windows"
   ko: "Windows"
+# The same group on Linux: opening folders in Arke and its entry in the application menu.
+settings.group_desktop_linux:
+  en: "Desktop"
+  zh-TW: "桌面環境"
+  zh-CN: "桌面环境"
+  de: "Desktop"
+  es: "Escritorio"
+  pt-BR: "Área de trabalho"
+  ja: "デスクトップ"
+  ru: "Рабочий стол"
+  fr: "Bureau"
+  ko: "데스크톱"
 settings.group_programs:
   en: "Other programs"
   zh-TW: "其他程式"

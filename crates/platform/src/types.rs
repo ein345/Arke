@@ -124,6 +124,7 @@ impl ItemFailure {
     }
 
     /// From an I/O error (permanent delete).
+    #[cfg(windows)]
     pub(crate) fn io(path: PathBuf, error: &std::io::Error) -> Self {
         let text = error.to_string();
         // Without the trailing "(os error N)".
@@ -350,6 +351,18 @@ impl FileOp {
             Self::NewFile { .. } => "op.new_file",
         }
     }
+
+    /// The items it takes away from where they are: moved, renamed or deleted. Arke closes its
+    /// own folder watches inside them first (`arke_core::watches::hold`, #1131).
+    pub fn leaving(&self) -> Vec<&Path> {
+        match self {
+            Self::Move { sources, .. } => sources.iter().map(PathBuf::as_path).collect(),
+            Self::Delete { paths, .. } => paths.iter().map(PathBuf::as_path).collect(),
+            Self::Rename { path, .. } => vec![path.as_path()],
+            Self::RenameMany { items } => items.iter().map(|(path, _)| path.as_path()).collect(),
+            Self::Copy { .. } | Self::NewFolder { .. } | Self::NewFile { .. } => Vec::new(),
+        }
+    }
 }
 
 /// How to undo a file operation (Ctrl+Z). Built from the per-item results reported by the copy engine,
@@ -405,6 +418,21 @@ impl Undo {
             Self::PutBack(items) => items.first().map(|i| i.parent.as_path()),
             Self::Remove(paths) => paths.first().and_then(|p| p.parent()),
             Self::RestoreNames(transfer, _) => transfer.target_dir(),
+        }
+    }
+
+    /// The items it moves (where they are now, and where they go back to) or recycles, as
+    /// [`FileOp::leaving`]: a watch left closed where an item was is opened again once it is back.
+    pub fn touched(&self) -> Vec<PathBuf> {
+        let locations = |item: &PutBack| [PathBuf::from(&item.now), item.parent.join(&item.name)];
+        match self {
+            Self::PutBack(items) => items.iter().flat_map(locations).collect(),
+            Self::Remove(paths) => paths.clone(),
+            Self::RestoreNames(transfer, originals) => {
+                let mut paths = transfer.touched();
+                paths.extend(originals.iter().flat_map(locations));
+                paths
+            }
         }
     }
 }
@@ -968,6 +996,7 @@ mod tests {
     /// A copy or move nobody settled goes under its own names, a copy into its own folder is a
     /// duplicate, and a move into its own folder has nothing to do.
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
     fn an_unchecked_operation_lands_every_item_under_its_own_name() {
         let op = copy(&["C:/s/a.txt", "C:/pf/b.txt"], "C:/PF");
         assert_eq!(
@@ -1001,6 +1030,7 @@ mod tests {
     /// The engine never writes over an item nobody decided about: only a free target, the item
     /// itself, or a file the user chose to replace that is still the one they saw.
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
     fn nothing_is_written_over_without_a_decision() {
         let then = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let seen = Seen {

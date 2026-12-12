@@ -47,6 +47,7 @@ mod expanded_more_options;
 mod external_programs;
 mod extract_queue;
 mod favorites;
+mod finish_first;
 mod focus_back_by_size;
 mod folder_merge;
 mod folder_views;
@@ -152,14 +153,17 @@ type OpHook = Box<dyn Fn(&FileOp) + Send + Sync>;
 /// A PDF page render request: path, page, box.
 type PdfRenderCall = (PathBuf, u32, (u32, u32));
 
-/// A data object for the fake clipboard to hand out.
+/// A data object for the fake clipboard to hand out (Windows' virtual files).
+#[cfg(windows)]
 struct FakeClipboardData(crate::platform::DropData);
 
 // SAFETY: only ever holds the in-process fake source of
 // `platform/src/windows/virtual_drop/tests.rs`, which keeps
 // no thread state of its own and is reference-counted atomically, like any COM object.
+#[cfg(windows)]
 unsafe impl Send for FakeClipboardData {}
 // SAFETY: as above.
+#[cfg(windows)]
 unsafe impl Sync for FakeClipboardData {}
 
 /// What a folder visit reports when the shell selects items in it.
@@ -303,6 +307,7 @@ struct FakeShell {
     /// Remote items Arke put on the clipboard as virtual files, and the sequence number then.
     remote_clipboard: Mutex<Option<(Arc<crate::remote_shell::RemoteItems>, u32)>>,
     /// Virtual files on the clipboard (a Remote Desktop copy), read when there are no files.
+    #[cfg(windows)]
     virtual_clipboard: Mutex<Option<FakeClipboardData>>,
     /// A picture or text on the clipboard, read when there are no files (#675).
     data_clipboard: Mutex<Option<crate::shell::ClipboardData>>,
@@ -320,6 +325,8 @@ struct FakeShell {
     type_icon_sizes: Mutex<Vec<u32>>,
     /// Videos asked for a thumbnail; ones named `broken*` have none.
     video_thumbs: Mutex<Vec<PathBuf>>,
+    /// Files on a phone whose picture was asked for.
+    device_thumbs: Mutex<Vec<PathBuf>>,
     /// Files asked for their details; ones named `silent*` have none.
     detail_reads: Mutex<Vec<PathBuf>>,
     /// Videos played in Quick Look (`Shell::open_video`), by the fake host below.
@@ -413,6 +420,8 @@ struct FakeShell {
     drag_returns: std::sync::atomic::AtomicBool,
     /// Another program's window is on top of Arke at the cursor.
     covered: std::sync::atomic::AtomicBool,
+    /// Esc was pressed since it was last asked about (`Shell::escape_pressed`).
+    escape: std::sync::atomic::AtomicBool,
     /// For each drag out, whether it was handed over after a lost press (`Shell::drag_out`).
     dragged_out_after_lost_press: Mutex<Vec<bool>>,
     /// Extra places (e.g. Downloads pointing at a temp folder).
@@ -449,6 +458,10 @@ struct FakeShell {
     /// Panes whose announced folder was shown again (F5).
     folder_revisits: Mutex<Vec<u64>>,
     visit_changed: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// The items each read of upload states asked about (`cloud_pending_items`), and the ones
+    /// that read as uploading.
+    pub(crate) provider_reads: Mutex<Vec<Vec<Arc<str>>>>,
+    pub(crate) uploading: Mutex<Vec<Arc<str>>>,
     visit_select: Mutex<Option<SelectCallback>>,
     /// Network probe handed to the directory service (servers and their shares).
     net_probe: Mutex<Option<Arc<dyn arke_core::net::NetProbe>>>,
@@ -491,6 +504,14 @@ struct FakeShell {
     native_properties: Mutex<Vec<Vec<PathBuf>>>,
     /// Drives holding a blank disc.
     blank_discs: Mutex<Vec<PathBuf>>,
+    /// Drives that can be ejected (USB sticks); ejecting one fails as a drive in use does.
+    ejectable: Mutex<Vec<PathBuf>>,
+    /// Drives Arke asked to eject itself, in order.
+    ejects: Mutex<Vec<PathBuf>>,
+    /// Drives handed to Windows' own eject (`eject_with_windows`), in order.
+    windows_ejects: Mutex<Vec<PathBuf>>,
+    /// The shell has no eject of its own to offer, as on Linux (`ejects_with_windows`).
+    no_windows_eject: std::sync::atomic::AtomicBool,
     /// Drives handed to File Explorer (`hand_drive_to_explorer`).
     pub(crate) handed_drives: Mutex<Vec<PathBuf>>,
     /// Texts the fake shell knows as places that aren't file-system folders (`is_namespace_path`).
@@ -512,6 +533,8 @@ struct FakeShell {
     unsettled: Mutex<Vec<FileOp>>,
     /// Asking for administrator permission can help (`Shell::can_elevate`).
     elevation: std::sync::atomic::AtomicBool,
+    /// While set, a file operation waits for a message on it before it does anything.
+    op_gate: Mutex<Option<flume::Receiver<()>>>,
     /// While set, an operation run as administrator reports its first item done and waits for a
     /// message on it, or for its cancel.
     elevate_gate: Mutex<Option<flume::Receiver<()>>>,
@@ -649,6 +672,10 @@ impl Shell for FakeShell {
             "file_op_settled called on the UI thread"
         );
         self.settled.lock().push(op.clone());
+        let gate = self.op_gate.lock().clone();
+        if let Some(gate) = gate {
+            let _ = gate.recv();
+        }
         let denied: Vec<_> = {
             let denying = self.deny_settled.lock();
             op.items
@@ -923,6 +950,10 @@ impl Shell for FakeShell {
         })
     }
 
+    fn escape_pressed(&self) -> bool {
+        self.escape.swap(false, Ordering::Relaxed)
+    }
+
     fn covered_at_cursor(&self, _owner: Option<WindowRef>) -> bool {
         self.covered.load(Ordering::Relaxed)
     }
@@ -1156,10 +1187,15 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "clipboard opened on the UI thread"
         );
-        let data = self.virtual_clipboard.lock().as_ref().map(|d| d.0.clone());
-        data.map(|d| crate::platform::VirtualDrop::take(&d))
-            .transpose()
-            .map_err(ShellError::from)
+        #[cfg(windows)]
+        {
+            let data = self.virtual_clipboard.lock().as_ref().map(|d| d.0.clone());
+            data.map(|d| crate::platform::VirtualDrop::take(&d))
+                .transpose()
+                .map_err(ShellError::from)
+        }
+        #[cfg(not(windows))]
+        Ok(None)
     }
 
     fn clear_clipboard_if(&self, seq: u32) {
@@ -1181,9 +1217,11 @@ impl Shell for FakeShell {
     }
 
     fn clipboard_has_files(&self) -> bool {
-        self.clipboard.lock().is_some()
-            || self.remote_clipboard.lock().is_some()
-            || self.virtual_clipboard.lock().is_some()
+        #[cfg(windows)]
+        if self.virtual_clipboard.lock().is_some() {
+            return true;
+        }
+        self.clipboard.lock().is_some() || self.remote_clipboard.lock().is_some()
     }
 
     fn clipboard_has_data(&self) -> bool {
@@ -1610,6 +1648,29 @@ impl Shell for FakeShell {
         self.blank_discs.lock().iter().any(|d| d == root)
     }
 
+    fn is_ejectable(&self, root: &Path) -> bool {
+        self.ejectable.lock().iter().any(|d| d == root)
+    }
+
+    fn eject_drive(&self, root: &Path) -> Result<(), ShellError> {
+        self.ejects.lock().push(root.to_path_buf());
+        Err(crate::shell::EjectError::BusyBy {
+            name: "Notepad".into(),
+        }
+        .into())
+    }
+
+    fn eject_with_windows(&self, root: &Path) -> Result<(), ShellError> {
+        self.windows_ejects.lock().push(root.to_path_buf());
+        Ok(())
+    }
+
+    fn ejects_with_windows(&self) -> bool {
+        !self
+            .no_windows_eject
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn disc_media(&self, root: &Path) -> crate::shell::DiscMedia {
         assert!(!arke_core::fs::is_ui_thread());
         if self.blank_discs.lock().iter().any(|d| d == root) {
@@ -1810,6 +1871,16 @@ impl Shell for FakeShell {
         self.cloud.lock().clone()
     }
 
+    fn cloud_pending_items(&self, _: &Path, items: &[(Arc<str>, bool)]) -> Vec<Arc<str>> {
+        let names: Vec<Arc<str>> = items.iter().map(|(n, _)| Arc::clone(n)).collect();
+        self.provider_reads.lock().push(names.clone());
+        let uploading = self.uploading.lock();
+        names
+            .into_iter()
+            .filter(|n| uploading.contains(n))
+            .collect()
+    }
+
     fn folder_visit(&self, slot: u64, visit: Option<crate::shell::FolderVisit>) {
         self.folder_visits
             .lock()
@@ -1895,6 +1966,18 @@ impl Shell for FakeShell {
             height: 48,
             rgba: vec![255; 48 * 48 * 4],
         })
+    }
+
+    fn device_thumbnail(&self, path: &Path) -> Result<Option<Vec<u8>>, ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "device_thumbnail called on the UI thread"
+        );
+        self.device_thumbs.lock().push(path.to_path_buf());
+        let none = path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("none"));
+        Ok((!none).then(|| png_bytes(160, 120)))
     }
 
     fn video_thumbnail(

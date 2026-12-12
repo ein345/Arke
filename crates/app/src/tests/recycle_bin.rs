@@ -399,6 +399,7 @@ fn emptying_the_bin_shows_progress_and_can_be_cancelled(cx: &mut TestAppContext)
 /// and the program holding them, the operation center records the failure, the failed item stays
 /// in the bin, and Close dismisses the toast.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn deleting_from_the_bin_reports_items_that_failed(cx: &mut TestAppContext) {
     use crate::op_center::JobState;
     let shell = Arc::new(FakeShell::default());
@@ -476,6 +477,7 @@ fn reopening_the_bin_while_it_empties_keeps_it_busy(cx: &mut TestAppContext) {
 /// A drive pulled out under a tab showing the Recycle Bin: the tab's folder moves off the drive,
 /// but the Recycle Bin stays open (it used to close, as if the user had navigated away).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn the_recycle_bin_stays_open_when_its_tabs_drive_is_removed(cx: &mut TestAppContext) {
     let home = std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("C:\\"), PathBuf::from);
     let fs = FakeFs::new();
@@ -500,6 +502,7 @@ fn the_recycle_bin_stays_open_when_its_tabs_drive_is_removed(cx: &mut TestAppCon
 /// The folder the Recycle Bin returns to after its tab's drive is removed is the user folder
 /// with a clean history: nothing of the drive comes along (Back would open a folder that is gone).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn the_recycle_bin_tab_keeps_nothing_of_a_removed_drive(cx: &mut TestAppContext) {
     let home = std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("C:\\"), PathBuf::from);
     let fs = FakeFs::new();
@@ -826,6 +829,7 @@ fn the_bin_opened_from_outside_has_the_keyboard(cx: &mut TestAppContext) {
 /// Close, where a screen reader reads the message; Escape goes back to the items and leaves the
 /// message, and Enter on Close closes it and gives the keyboard back to the items.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_bin_error_message_takes_the_keyboard(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     shell.fail_delete.lock().push((
@@ -1276,8 +1280,9 @@ fn bin_items_cut_and_pasted_into_a_folder_are_restored_there(cx: &mut TestAppCon
 }
 
 /// #679: the sidebar's Recycle Bin row has Restore all and Empty Recycle Bin in its menu; each
-/// opens the page and asks first, as the page's buttons do (nothing is deleted or restored
-/// before the answer, and Cancel leaves the bin alone).
+/// asks first, as the page's buttons do (nothing is deleted or restored before the answer, and
+/// Cancel leaves the bin alone), over the folder, which stays, with the keyboard back in it
+/// after (#1057).
 #[gpui::test]
 fn the_sidebars_recycle_bin_menu_empties_and_restores_all_after_asking(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
@@ -1304,7 +1309,11 @@ fn the_sidebars_recycle_bin_menu_empties_and_restores_all_after_asking(cx: &mut 
         t!("recycle.restore_all").into_owned(),
     );
 
-    // Empty: the page opens (the bin was not open) and asks; Cancel deletes nothing.
+    // Empty asks, without the page; Cancel deletes nothing.
+    view.update_in(cx, |v, window, cx| {
+        let list = gpui::Focusable::focus_handle(v, cx);
+        window.focus(&list, cx);
+    });
     super::side_menus::right_click(cx, "open-recycle");
     let rows = super::side_menus::labels(cx).expect("the row's menu opens");
     assert!(
@@ -1313,26 +1322,48 @@ fn the_sidebars_recycle_bin_menu_empties_and_restores_all_after_asking(cx: &mut 
     );
     super::side_menus::pick(cx, &empty);
     wait_screen(cx, "asks before emptying", asking);
-    assert!(
-        ws.update(cx, |ws, _| ws.recycle_for_test()).is_some(),
-        "the page is open"
-    );
+    let page = |cx: &mut VisualTestContext| ws.update(cx, |ws, _| ws.recycle_for_test()).is_some();
+    let in_list = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| {
+            gpui::Focusable::focus_handle(v, cx).is_focused(window)
+        })
+    };
+    assert!(!page(cx), "the folder stays");
+    assert!(!in_list(cx), "the question has the keyboard");
     assert!(shell.purged.lock().is_empty());
     answer(cx, false);
     assert!(shell.purged.lock().is_empty());
-    assert_eq!(bin_rows(cx), ["a.txt", "b.txt"]);
+    assert_eq!(shell.recycled.lock().len(), 2);
+    assert!(in_list(cx), "the keyboard is back");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
 
-    // Restore all asks too, and puts everything back where it was.
+    // Restore all asks too, puts everything back where it was and says so in the folder.
     super::side_menus::right_click(cx, "open-recycle");
     super::side_menus::pick(cx, &restore_all);
     wait_screen(cx, "asks before restoring", asking);
     assert!(shell.undone.lock().is_empty());
     answer(cx, true);
-    wait_screen(cx, "restored", |cx| bin_rows(cx).is_empty());
+    let said = tn!("recycle.restored", 2).into_owned();
+    wait_until(cx, &view, "restored", |v| {
+        v.notice.text.as_ref() == Some(&said)
+    });
     assert_eq!(
         *shell.undone.lock(),
         [put_back(&["a.txt", "b.txt"], r"C:\o")]
     );
+    assert!(!page(cx));
+
+    // Nothing left: said, not asked.
+    super::side_menus::right_click(cx, "open-recycle");
+    if super::side_menus::labels(cx).is_some_and(|rows| rows.contains(&empty)) {
+        super::side_menus::pick(cx, &empty);
+        let none = t!("recycle.empty").into_owned();
+        wait_until(cx, &view, "empty", |v| {
+            v.notice.text.as_ref() == Some(&none)
+        });
+        assert!(!asking(cx) && !page(cx));
+    }
 }
 
 /// #372: the bin's rows ask the shared media cache for the item's thumbnail or icon, as a file

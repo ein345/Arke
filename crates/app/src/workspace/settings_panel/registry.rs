@@ -286,7 +286,6 @@ pub(super) static GROUPS: &[GroupDef] = &[
         PageId::Search,
         Some("settings.search_scope"),
     )
-    .note("settings.search_scope_desc")
     .needs(global_search_on),
     GroupDef::boxed(
         GroupId::Network,
@@ -307,7 +306,12 @@ pub(super) static GROUPS: &[GroupDef] = &[
     GroupDef::boxed(
         GroupId::WindowsShell,
         PageId::Integration,
-        Some("settings.group_windows_shell"),
+        // Opening folders and the application menu: Windows' there, the desktop's on Linux.
+        Some(if cfg!(windows) {
+            "settings.group_windows_shell"
+        } else {
+            "settings.group_desktop_linux"
+        }),
     ),
     GroupDef::boxed(
         GroupId::Programs,
@@ -367,7 +371,8 @@ pub(super) struct Row {
     pub(super) sub: bool,
     /// Its name (a locale key), for the resets' words.
     pub(super) title: &'static str,
-    /// More words the search finds it by, besides its name and second line.
+    /// More words the search finds it by, besides its name and second line; one that is a locale
+    /// key (`settings.…`) stands for its words in the UI language.
     pub(super) keywords: &'static [&'static str],
     pub(super) holds: Holds,
     /// Changes Windows itself (registry, shortcuts, what runs at sign-in): "Reset all" leaves it
@@ -511,7 +516,7 @@ pub(super) static ROWS: &[Row] = &[
     Row::new(
         (P::General, G::Startup, 10),
         "autostart",
-        "settings.autostart",
+        startup::AUTOSTART_TITLE,
         startup::autostart,
     )
     .windows()
@@ -1004,7 +1009,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.start",
         startup::start_location,
     )
-    .words(&["startup", "session"])
+    .words(&["startup", "session", "settings.start_words"])
     .holds(plain!(start_location, |s| label_of(
         &startup::start_options(),
         &s.start_location
@@ -1060,6 +1065,8 @@ pub(super) static ROWS: &[Row] = &[
         "settings.fast_copy",
         files::fast_copy,
     )
+    // Windows' own copy engine is what it stands in for; elsewhere Arke always copies itself.
+    .when(|_| cfg!(windows))
     .holds(on_off!(fast_copy)),
     Row::new(
         (P::FileOps, G::Copy, 30),
@@ -1093,6 +1100,8 @@ pub(super) static ROWS: &[Row] = &[
         files::fast_recycle,
     )
     .words(&["recycle bin", "delete"])
+    // Stands in for the Recycle Bin's slow shell path; the desktop trash has none to skip.
+    .when(|_| cfg!(windows))
     .holds(on_off!(fast_recycle)),
     Row::new(
         (P::FileOps, G::Delete, 20),
@@ -1149,7 +1158,9 @@ pub(super) static ROWS: &[Row] = &[
         "settings.service",
         search_page::service,
     )
-    .words(&["live updates", "usn"]),
+    // Windows: a service reading the NTFS journal; Linux: one following the disks with fanotify.
+    .when(|_| cfg!(windows) || cfg!(target_os = "linux"))
+    .words(&["live updates", "usn", "fanotify"]),
     Row::new(
         (P::Search, G::Scope, 10),
         "search-drives",
@@ -1240,11 +1251,13 @@ pub(super) static ROWS: &[Row] = &[
     )
     .sub()
     .windows()
+    // A key and an icon only Windows has.
+    .when(|_| cfg!(windows))
     .holds(on_off!(win_e_opens_arke)),
     Row::new(
         (P::Integration, G::WindowsShell, 30),
         "start-menu",
-        "settings.start_menu",
+        startup::START_MENU_TITLE,
         startup::start_menu,
     )
     // The installer made its own shortcut; Arke's would only duplicate it.
@@ -1268,6 +1281,8 @@ pub(super) static ROWS: &[Row] = &[
         files::external_preview_switch,
     )
     .sub()
+    // Sent through a Windows named pipe (`external.rs`), which only Windows has.
+    .when(|_| cfg!(windows))
     .holds(plain!(external_preview_switch, |s| command_words(
         &s.external_preview_switch
     ))),

@@ -45,6 +45,7 @@ mod appearance;
 mod arrangement;
 mod backup;
 mod context_menu;
+mod exclude_box;
 mod files;
 mod general;
 mod registry;
@@ -68,6 +69,7 @@ pub(in crate::workspace) use rows::{
     Ui, card_min_h, choice_with, expander, expander_spoken, group, group_with, row, row_icon,
     row_text, set, switch, text_button,
 };
+pub(in crate::workspace) use startup::{AUTOSTART_TITLE, START_MENU_TITLE};
 pub(in crate::workspace) use tiles::{
     Held, OnPick, TileLook, radio_group_with, theme_tiles, tile_with,
 };
@@ -175,6 +177,11 @@ pub(crate) struct SettingsPanel {
     /// Redraws the Search page now and then while it is open, so the index status follows the
     /// index (`search_page::index_status`). Dropped when another category is shown.
     index_watch: Option<gpui::Task<()>>,
+    /// The busiest folders as the Search page lists them, until another category is shown
+    /// (`search_page::keep_in_place`).
+    hot_shown: RefCell<Vec<(std::path::PathBuf, u32)>>,
+    /// The Search page's box that finds a folder to leave out.
+    exclude_box: exclude_box::ExcludeBox,
     /// Settings import path input; the last export/import result is in `backup`.
     import_input: Entity<TextInput>,
     /// Path input for adding an "Open with" app.
@@ -195,6 +202,8 @@ pub(crate) struct SettingsPanel {
     dropdown: Option<rows::Dropdown>,
     /// Scroll position of a long dropdown list (fonts), so the open list can show the selection.
     list_scroll: UniformListScrollHandle,
+    /// The scrollbar of that list.
+    list_scrollbar: ScrollbarDrag,
     /// The open dropdown's list, as last drawn, for the window it is shown in.
     dropdown_panel: Rc<RefCell<Option<rows::PanelBuilder>>>,
     /// Which dropdown it is (`Single::serial`), 0 while none is open.
@@ -702,6 +711,7 @@ impl SettingsPanel {
         subscriptions.push(cx.observe_in(&store, window, |this, _, window, cx| {
             this.sync_accent_input(window, cx);
             this.sync_text_boxes(window, cx);
+            this.sync_exclude_box(window, cx);
             cx.notify();
         }));
         // What the pages show of the rest of the app: the update and the problem report (About),
@@ -762,6 +772,8 @@ impl SettingsPanel {
             fonts: Rc::default(),
             category: 0,
             index_watch: None,
+            hot_shown: RefCell::default(),
+            exclude_box: exclude_box::ExcludeBox::new(window, cx),
             import_input,
             app_input,
             menu_rows: super::menuprefs::RowKeys::default(),
@@ -773,6 +785,7 @@ impl SettingsPanel {
             backup: None,
             dropdown: None,
             list_scroll: UniformListScrollHandle::new(),
+            list_scrollbar: ScrollbarDrag::default(),
             dropdown_panel: Rc::default(),
             dropdown_shown: Rc::default(),
             dropdown_buttons: Rc::default(),
@@ -970,6 +983,7 @@ impl SettingsPanel {
         let on_search = PAGES[self.category.min(PAGES.len() - 1)].id == registry::PageId::Search;
         if !on_search {
             self.index_watch = None;
+            self.hot_shown.borrow_mut().clear();
             return;
         }
         if self.index_watch.is_some() {
@@ -1157,6 +1171,7 @@ impl SettingsPanel {
             view: cx.entity().downgrade(),
             viewport: window.viewport_size(),
             list_scroll: self.list_scroll.clone(),
+            list_scrollbar: Rc::clone(&self.list_scrollbar),
             panel: Rc::clone(&self.dropdown_panel),
             buttons: Rc::clone(&self.dropdown_buttons),
         };
@@ -1391,6 +1406,17 @@ impl SettingsPanel {
     /// The open dropdown's list as last drawn on the screen (physical pixels).
     pub(crate) fn dropdown_drawn_for_test(&self) -> Option<crate::popup::ScreenRect> {
         self.dropdown.as_ref()?.popup.drawn_on_screen()
+    }
+
+    /// Lists these as the installed fonts (the real list comes from the system).
+    pub(crate) fn set_fonts_for_test(&mut self, names: &[String]) {
+        self.fonts = Rc::new(names.iter().cloned().map(SharedString::from).collect());
+    }
+
+    /// Scroll offset and the most it can scroll, of the long dropdown list (fonts).
+    pub(crate) fn list_scroll_for_test(&self) -> (Pixels, Pixels) {
+        let handle = self.list_scroll.0.borrow().base_handle.clone();
+        (-handle.offset().y, handle.max_offset().y)
     }
 
     /// The open dropdown's keyboard cursor and whether it is shown.

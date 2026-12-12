@@ -65,6 +65,13 @@ impl Workspace {
                             && cx.has_global::<crate::explorer::PendingDragOut>()
                             && !cx.has_global::<crate::touch_hold::TouchPress>()
                         {
+                            // Esc with Ctrl held is Start's key, so it comes as this: the drag is
+                            // cancelled, as Esc alone does.
+                            if shell.escape_pressed() {
+                                crate::explorer::stop_drag(window, cx);
+                                window.refresh();
+                                return;
+                            }
                             log::info!(
                                 "press lost mid-drag: the files go to Windows drag and drop"
                             );
@@ -214,12 +221,28 @@ fn hand_drag_to_windows(
             (None, Some(items)) => {
                 shell.drag_out_remote(items, pending.image.as_ref(), after_lost_press)
             }
-            (None, None) => shell.drag_out(
-                &pending.paths,
-                offers,
-                pending.image.as_ref(),
-                after_lost_press,
-            ),
+            (None, None) => {
+                // Where the system's drag runs in the window's own event loop (Linux), it is
+                // started here and ends later; elsewhere `drag_out` runs it to its end.
+                let started = cx
+                    .update_window(handle, |_, window, cx| {
+                        shell.start_drag_out(&pending.paths, offers, after_lost_press, window, cx)
+                    })
+                    .ok()
+                    .flatten();
+                match started {
+                    Some(end) => Ok(end
+                        .recv_async()
+                        .await
+                        .unwrap_or(crate::shell::DragOutEnd::Finished)),
+                    None => shell.drag_out(
+                        &pending.paths,
+                        offers,
+                        pending.image.as_ref(),
+                        after_lost_press,
+                    ),
+                }
+            }
         };
         if let Err(err) = &end {
             log::warn!("drag out to another program failed: {err}");

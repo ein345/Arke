@@ -6,6 +6,7 @@ use super::*;
 /// per extension and also on a network share, where file icons and thumbnails aren't loaded.
 /// Types no program registered keep the theme icon; known ones never ask.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn unknown_types_get_the_registered_icon(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let cad = vec![
@@ -81,6 +82,7 @@ fn unknown_types_get_the_registered_icon(cx: &mut TestAppContext) {
 /// unknown types keep one shared icon per extension. The registry is read off the UI thread, so
 /// until the answer is in the type icon stays; an online-only cloud file is never read.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn per_file_icon_types_are_asked_per_file() {
     let dir = Path::new(r"C:\cad");
     let (tx, rx) = flume::unbounded::<()>();
@@ -154,10 +156,12 @@ fn png_claiming(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-/// An image whose header claims more pixels than Arke decodes (#824), or whose file is over its
-/// size limit, gets Windows' thumbnail instead of nothing; a damaged one still gets none.
+/// An image whose header claims more pixels than Arke decodes (#824), whose file is over its size
+/// limit, or that its decoder doesn't know (#751) gets Windows' thumbnail; one Windows has none
+/// for either is asked about once.
 #[gpui::test]
-fn images_too_big_to_decode_ask_windows(cx: &mut TestAppContext) {
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn images_arke_cant_decode_ask_windows(cx: &mut TestAppContext) {
     let big = arke_core::filetype::MAX_THUMBNAIL_SOURCE + 1;
     let key = MediaKey::sized(Path::new(r"C:\pics824"), &file("scan.png", big), Some(192))
         .expect("a key for an oversized image");
@@ -166,18 +170,30 @@ fn images_too_big_to_decode_ask_windows(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
         r"C:\pics824",
-        vec![file("damaged.png", 100), file("huge.png", 100)],
+        vec![
+            file("broken.png", 100),
+            file("huge.png", 100),
+            file("print.tif", 100),
+        ],
     );
     fs.set_content(r"C:\pics824\huge.png", png_claiming(40_000, 40_000));
-    fs.set_content(r"C:\pics824\damaged.png", b"not an image".to_vec());
+    for name in ["broken.png", "print.tif"] {
+        fs.set_content(
+            format!(r"C:\pics824\{name}"),
+            b"nothing Arke knows".to_vec(),
+        );
+    }
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\pics824");
     wait_until(cx, &view, "load", loaded(r"C:\pics824"));
 
     cx.simulate_keystrokes("ctrl-shift-2");
-    let expected = vec![(PathBuf::from(r"C:\pics824\huge.png"), MediaKind::Thumbnail)];
+    let expected = vec![
+        (PathBuf::from(r"C:\pics824\huge.png"), MediaKind::Video),
+        (PathBuf::from(r"C:\pics824\print.tif"), MediaKind::Video),
+    ];
     let deadline = Instant::now() + Duration::from_secs(20);
-    while loaded_media(&view, cx) != expected {
+    while loaded_media(&view, cx) != expected || shell.video_thumbs.lock().len() < 3 {
         assert!(
             Instant::now() < deadline,
             "fallback not loaded: {:?}",
@@ -187,16 +203,50 @@ fn images_too_big_to_decode_ask_windows(cx: &mut TestAppContext) {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(
-        *shell.video_thumbs.lock(),
-        [PathBuf::from(r"C:\pics824\huge.png")],
-        "only the too-large image is handed to Windows"
+    draw_frames(cx, 20);
+    assert_eq!(shell.video_thumbs.lock().len(), 3, "each is asked for once");
+}
+
+/// A phone's photos and videos show the small pictures the phone has of them (#1009): no file is
+/// read, other files aren't asked about, and one without a picture is asked about once.
+#[gpui::test]
+fn a_phones_photos_show_its_own_pictures(cx: &mut TestAppContext) {
+    const CAMERA: &str = "mtp://phone/Internal/DCIM";
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        CAMERA,
+        vec![
+            file("a.jpg", 100),
+            file("b.mp4", 100),
+            file("none.heic", 100),
+            file("notes.txt", 100),
+        ],
     );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), CAMERA);
+    wait_until(cx, &view, "load", loaded(CAMERA));
+    draw_frames(cx, 5);
+    assert!(shell.device_thumbs.lock().is_empty(), "not in Details");
+    cx.simulate_keystrokes("ctrl-shift-2");
+    let camera = Path::new(CAMERA);
+    let expected = vec![
+        (camera.join("a.jpg"), MediaKind::Device),
+        (camera.join("b.mp4"), MediaKind::Device),
+    ];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while loaded_media(&view, cx) != expected || shell.device_thumbs.lock().len() < 3 {
+        assert!(Instant::now() < deadline, "{:?}", loaded_media(&view, cx));
+        draw_frames(cx, 1);
+    }
+    draw_frames(cx, 20);
+    assert_eq!(shell.device_thumbs.lock().len(), 3);
+    assert!(shell.video_thumbs.lock().is_empty());
 }
 
 /// Grid view: thumbnails for local images, system icons only for .exe. One hung image doesn't
 /// block other thumbnails or input.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn grid_view_loads_thumbnails_and_icons_without_blocking(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -269,6 +319,7 @@ fn grid_view_loads_thumbnails_and_icons_without_blocking(cx: &mut TestAppContext
 /// A `.ts` file is a recording (MPEG transport stream) or TypeScript: in the grid only the one
 /// whose first bytes are a transport stream's asks Windows for a frame (D703).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn grid_view_tells_ts_recordings_from_typescript(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let mut stream = vec![0xff; 4 * 188];
@@ -312,6 +363,7 @@ fn grid_view_tells_ts_recordings_from_typescript(cx: &mut TestAppContext) {
 /// Office documents get Windows' thumbnail in the grid, as in File Explorer; one Windows has none
 /// for keeps its icon.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn grid_view_shows_office_thumbnails(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -361,6 +413,7 @@ fn grid_view_shows_office_thumbnails(cx: &mut TestAppContext) {
 /// background, once per extension) gets Windows' thumbnail in the grid; one the provider made none
 /// for goes back to the type's icon. Types without a provider are never sent to Windows.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn types_with_a_thumbnail_handler_ask_windows(cx: &mut TestAppContext) {
     let caller = std::thread::current().id();
     crate::media::start_handler_probe(
@@ -424,6 +477,7 @@ fn types_with_a_thumbnail_handler_ask_windows(cx: &mut TestAppContext) {
 /// Grid view: videos get a frame from the shell (asked off the UI thread), shown like a photo. A
 /// video without one keeps its type icon and isn't asked again when it scrolls back into view.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn grid_view_shows_video_frames(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -511,6 +565,7 @@ fn grid_view_shows_video_frames(cx: &mut TestAppContext) {
 /// A thumbnail whose decoded image was freed comes back in the next frame from its compressed
 /// copy, without reading the file again (here the file can't be read at all).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn freed_thumbnails_come_back_from_the_compressed_copy_at_once(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\pics", vec![file("a.png", 100), file("b.png", 100)]);
@@ -624,6 +679,7 @@ fn base64(bytes: &[u8]) -> String {
 /// image resources, Illustrator's from its XMP. One without a thumbnail falls back to its type's
 /// icon from then on. Windows is never asked for their thumbnails.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn design_files_show_the_thumbnail_they_carry(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -681,6 +737,7 @@ fn design_files_show_the_thumbnail_they_carry(cx: &mut TestAppContext) {
 /// Songs get the cover art they hold, from the same host as video frames; one without keeps its
 /// icon (#449). Neither wears the play mark videos get in the icons view (#481).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn songs_show_their_cover_and_videos_a_play_mark(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -731,6 +788,7 @@ fn songs_show_their_cover_and_videos_a_play_mark(cx: &mut TestAppContext) {
 /// largest frame of an `.ico`). Only folders Windows reads a `desktop.ini` for (read-only or
 /// system), and never the icons Windows gives its own folders. Nothing is written.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "desktop.ini and Windows paths")]
 fn customized_folders_show_their_own_icon(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let folder =
@@ -826,6 +884,7 @@ fn customized_folders_show_their_own_icon(cx: &mut TestAppContext) {
 
 /// Network locations get no thumbnails and no system icons (local disks only).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "UNC paths")]
 fn network_folders_get_no_thumbnails_or_system_icons(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -906,6 +965,7 @@ fn picture_folder(name: &str, secs: u64) -> Entry {
 /// most. Each folder's listing is read once; a folder with none keeps its plain icon; a folder
 /// with an icon of its own and an online-only cloud folder aren't read at all.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn folders_show_the_pictures_they_hold(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let plain = |name: &str, attributes: u32| Entry::new(name, EntryKind::Dir, 0, None, attributes);
@@ -998,6 +1058,7 @@ fn folders_show_the_pictures_they_hold(cx: &mut TestAppContext) {
 
 /// Nothing is read for a folder's icon with "Show thumbnails" off, nor below medium icons.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn folder_pictures_follow_the_thumbnail_setting_and_the_icon_size(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\gate324", vec![picture_folder("Trip", 1)]);
@@ -1037,6 +1098,7 @@ fn folder_pictures_follow_the_thumbnail_setting_and_the_icon_size(cx: &mut TestA
 /// A network drive keeps its plain folder icons even with thumbnails on network locations
 /// turned on: listing every subfolder there is not what that setting asks for.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn network_folders_are_not_read_for_pictures(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -1071,8 +1133,11 @@ fn network_folders_are_not_read_for_pictures(cx: &mut TestAppContext) {
 /// Only the folders on screen (and a page around) are read, a few at a time: a folder of hundreds
 /// of subfolders isn't read all at once, and scrolling on drops the ones not started.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn only_visible_folders_are_read_and_scrolling_cancels_the_rest(cx: &mut TestAppContext) {
-    const COUNT: usize = 600;
+    // The screens at either end with a page around them are some 430 folders: a machine too slow
+    // to scroll on before the first ones are read reads them all.
+    const COUNT: usize = 1000;
     let fs = FakeFs::new();
     let folders: Vec<Entry> = (0..COUNT)
         .map(|i| picture_folder(&format!("f{i:03}"), 1))
@@ -1114,6 +1179,7 @@ fn only_visible_folders_are_read_and_scrolling_cancels_the_rest(cx: &mut TestApp
 /// A folder that changes (its modified time is part of what the picture is made for) is read
 /// again, so a picture added to an empty folder shows on its icon.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_changed_folder_gets_its_picture(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\change324", vec![picture_folder("Trip", 1)]);
@@ -1144,4 +1210,51 @@ fn a_changed_folder_gets_its_picture(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| v.media.read(cx).loaded()) == expected
     });
     assert_eq!(picture_reads("C:\\change324").len(), 2, "read again once");
+}
+
+/// On a disk that seeks, a photo's EXIF preview stands in for its bigger thumbnail and is drawn at
+/// the thumbnail's size however small it is; once the photo is read its thumbnail takes the
+/// preview's place and the preview goes. A preview made after its photo came isn't kept.
+#[gpui::test]
+fn a_photos_preview_stands_in_until_the_photo_is_read(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\hdd", vec![]);
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\hdd");
+    wait_until(cx, &view, "load", loaded(r"C:\hdd"));
+    let photo = MediaKey::sized(
+        Path::new(r"C:\hdd"),
+        &file("IMG_0001.JPG", 7_000_000),
+        Some(384),
+    )
+    .expect("a thumbnail");
+    let preview = photo.preview().expect("bigger than its preview");
+    let picture = |width: u32, height: u32| arke_core::thumbs::Thumbnail {
+        width,
+        height,
+        rgba: vec![200; width as usize * height as usize * 4],
+    };
+    let media = view.read_with(cx, |v, _| v.media.clone());
+    media.update(cx, |m, cx| {
+        assert!(m.get_or_nearby(&photo).is_none(), "nothing yet");
+        m.deliver(preview.clone(), Some(picture(160, 120)), cx);
+        let stand_in = m.get_or_nearby(&photo).expect("the preview stands in");
+        assert_eq!(stand_in.size(0).width.0, 160, "at its own size");
+        assert!(
+            crate::media::is_preview(&stand_in),
+            "drawn filling the tile"
+        );
+
+        m.deliver(photo.clone(), Some(picture(384, 288)), cx);
+        let sharp = m.get_or_nearby(&photo).expect("the photo's thumbnail");
+        assert_eq!(sharp.size(0).width.0, 384);
+        assert!(!crate::media::is_preview(&sharp));
+        assert!(m.get(&preview).is_none(), "the preview went");
+        assert!(
+            !crate::media::is_preview(&stand_in),
+            "and is no preview anymore"
+        );
+
+        m.deliver(preview.clone(), Some(picture(160, 120)), cx);
+        assert!(m.get(&preview).is_none(), "late: not kept");
+    });
 }

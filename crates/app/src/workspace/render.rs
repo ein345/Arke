@@ -286,6 +286,7 @@ impl Render for Workspace {
             .children(self.render_welcome_tip(cx))
             .children(update_page::update_notice(cx))
             .children(self.render_updated_notice(cx))
+            .children(self.render_recycle_ask())
             .children(self.dialogs.net())
             .children(self.dialogs.archive_password())
             .children(self.saved.panel())
@@ -341,6 +342,8 @@ impl Render for Workspace {
                     }),
             )
             .children(crate::frame_probe::marker())
+            // Over everything else: the edges that resize the window where the system doesn't.
+            .children(crate::chrome::resize_frame(window))
             // Last, so it is what a screen reader finds at the window's bottom edge.
             .children(self.render_status_line(cx))
     }
@@ -661,6 +664,7 @@ impl Workspace {
         let mut end = vec![
             div()
                 .id("strip-new-tab")
+                .debug_selector(|| "strip-new-tab".to_owned())
                 .a11y_button(t!("sidebar.new_tab"))
                 .aria_keyshortcuts("Ctrl+T")
                 .size(theme::h_ctl())

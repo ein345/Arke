@@ -211,6 +211,7 @@ impl Explorer {
                 sort: self.list_sort(),
                 show_hidden: self.display.show_hidden,
                 watch: true,
+                follow_shortcut: !self.shortcut_targets.iter().any(|t| same_folder(t, &path)),
             },
         );
         self.retry_token += 1;
@@ -377,7 +378,11 @@ impl Explorer {
                     let up = probe
                         .unc(&target)
                         .and_then(|unc| arke_core::net::server_of(&unc))
-                        .is_some_and(|server| probe.reach(&server) == arke_core::net::Reach::Up);
+                        .is_some_and(|server| {
+                            // A server the probe misjudged (#1161) is tried again as it is.
+                            !arke_core::net::probe_trusted(&server)
+                                || probe.reach(&server) == arke_core::net::Reach::Up
+                        });
                     let _ = tx.send(up);
                 });
                 if rx.recv_async().await.unwrap_or(false) {
@@ -869,6 +874,7 @@ mod tab_title_tests {
     use std::path::Path;
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn tab_titles_name_the_folder_share_or_drive() {
         assert_eq!(tab_title_for(Path::new(r"C:\Users\me")), "me");
         assert_eq!(tab_title_for(Path::new(r"C:\")), r"C:\");

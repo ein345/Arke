@@ -69,6 +69,7 @@ impl Shared {
         journals_ok
             && (!watched
                 || (self.watch_alive.load(Ordering::Acquire)
+                    && !self.watch_partial.load(Ordering::Acquire)
                     && epoch != 0
                     && self.fresh_epoch.load(Ordering::Acquire) == epoch))
     }
@@ -84,6 +85,14 @@ impl Shared {
         }
         match event {
             WatchEvent::Changed(paths) => self.enqueue(paths.into_iter().map(|p| (p, false))),
+            // Not a reason to walk now: a walk would only watch as much again. What isn't
+            // watched catches up at the next walk, which tries to watch it again.
+            WatchEvent::Partial => {
+                if !self.watch_partial.swap(true, Ordering::AcqRel) {
+                    log::info!("global search: changes are watched in only part of the folders");
+                    (self.on_change)();
+                }
+            }
             WatchEvent::Rescan => match self.age() {
                 Some(age) if age < RESCAN_MIN_GAP => {
                     let wait = RESCAN_MIN_GAP.saturating_sub(age);
@@ -130,7 +139,7 @@ impl Shared {
     /// changes aren't recorded.
     fn skipped_folder_of(&self, path: &Path) -> Option<PathBuf> {
         self.build_dir_of(path)
-            .or_else(|| self.rules.excluded_folder_of(path).map(Path::to_path_buf))
+            .or_else(|| self.rules().excluded_folder_of(path).map(Path::to_path_buf))
     }
 
     /// Takes possibly changed paths and stats them in the background. A change inside a folder

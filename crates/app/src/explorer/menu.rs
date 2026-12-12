@@ -139,6 +139,26 @@ fn next_request() -> u64 {
     NEXT_REQUEST.fetch_add(1, Ordering::Relaxed)
 }
 
+/// The row that opens a folder in the system's file manager: File Explorer on Windows, the
+/// desktop's own on Linux. Its access key stays File Explorer's (`access.open_explorer`).
+pub(crate) fn open_in_file_manager_label() -> std::borrow::Cow<'static, str> {
+    if cfg!(target_os = "linux") {
+        t!("menu.open_in_file_manager")
+    } else {
+        t!("menu.open_in_explorer")
+    }
+}
+
+/// The row that shows an item in the system's file manager, as
+/// [`open_in_file_manager_label`].
+pub(crate) fn reveal_in_file_manager_label() -> std::borrow::Cow<'static, str> {
+    if cfg!(target_os = "linux") {
+        t!("menu.reveal_in_file_manager")
+    } else {
+        t!("menu.reveal_in_explorer")
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MenuCommand {
     /// The drop menu (Alt, or a right drag): on a folder move, copy, create shortcut; on the
@@ -1042,6 +1062,12 @@ impl ContextMenu {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Test helper: how many sources read on their own are in (pinned and packaged commands').
+    #[cfg(test)]
+    pub(crate) const fn parts_read(&self) -> usize {
+        self.parts.len()
     }
 
     /// Test helper: the rows under "Show more options" (submenus with ` ›`, separators as `—`),
