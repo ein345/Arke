@@ -233,6 +233,163 @@ fn header_menu_toggles_columns(cx: &mut TestAppContext) {
     );
 }
 
+fn right_click_header(cx: &mut VisualTestContext, x: Pixels, y: Pixels) {
+    let at = point(x, y);
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn group_headings(v: &Explorer) -> Vec<(String, usize)> {
+    use crate::explorer::groups::Row;
+    v.groups().map_or_default(|groups| {
+        groups
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Header { label, count, .. } => Some((label.to_string(), *count)),
+                Row::Item(_) => None,
+            })
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn header_group_menu_uses_the_clicked_and_visible_columns(cx: &mut TestAppContext) {
+    use super::popup_menus::highlight_row;
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\groups",
+        vec![file("a.txt", 1), file("b.png", 2), file("c.txt", 3)],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\groups");
+    wait_until(cx, &view, "load", loaded(r"C:\groups"));
+    cx.simulate_resize(gpui::size(px(1600.), px(800.)));
+    change_settings(cx, |st| {
+        st.column_widths.name = Some(220);
+        st.show_extension = true;
+        st.show_modified = false;
+        st.column_order = vec!["size".into(), "extension".into(), "type".into()];
+    });
+    cx.simulate_keystrokes("home down");
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["b.png"]);
+    let (x, y) = header_x(&view, cx, Col::Type);
+    right_click_header(cx, x, y);
+    let by_type = t!("menu.group_by_column", column = Col::Type.label());
+    let stop = t!("menu.stop_grouping");
+    let labels = menu_labels(&view, cx).expect("type header menu");
+    assert_eq!(labels[0], by_type);
+    assert!(!labels.iter().any(|label| label == &*stop));
+    highlight_row(cx, &by_type);
+    cx.simulate_keystrokes("enter");
+    let txt = arke_core::format::type_label(&file("a.txt", 0));
+    let png = arke_core::format::type_label(&file("b.png", 0));
+    let mut expected = vec![(txt, 2), (png, 1)];
+    expected.sort();
+    wait_until(cx, &view, "one section per type", |v| {
+        group_headings(v) == expected
+    });
+    assert_eq!(key(&view, cx, Col::Name), Some((0, true)));
+
+    let blank = view.update(cx, |v, _| v.list_bounds_for_test().right() - px(20.));
+    assert!(view.update(cx, |v, _| {
+        v.header_columns_for_test()
+            .iter()
+            .all(|(_, left, width)| *left + *width < blank)
+    }));
+    right_click_header(cx, blank, y);
+    let labels = menu_labels(&view, cx).expect("blank header menu");
+    assert_eq!(
+        &labels[..2],
+        &[stop.to_string(), format!("{} ›", t!("menu.group_by"))]
+    );
+    highlight_row(cx, &t!("menu.group_by"));
+    cx.simulate_keystrokes("right");
+    let mut fields = vec![t!("settings.value_none").into_owned()];
+    fields.extend(header_names(&[
+        Col::Name,
+        Col::Size,
+        Col::Extension,
+        Col::Type,
+    ]));
+    view.update(cx, |v, _| {
+        let menu = v.context_menu.open.as_ref().unwrap();
+        assert_eq!(menu.labels_at(1), fields);
+        assert_eq!(menu.checked_labels_at(1), header_names(&[Col::Type]));
+    });
+    highlight_row(cx, &Col::Extension.label());
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "grouped by extension", |v| {
+        group_headings(v) == [("PNG".into(), 1), ("TXT".into(), 2)]
+            && view_names(v) == ["b.png", "a.txt", "c.txt"]
+    });
+    assert_eq!(
+        view.update(cx, |v, _| (selected_names(v), v.cursor)),
+        (vec!["b.png".to_owned()], Some(0))
+    );
+
+    right_click_header(cx, blank, y);
+    highlight_row(cx, &stop);
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "original order restored", |v| {
+        v.groups().is_none() && view_names(v) == ["a.txt", "b.png", "c.txt"]
+    });
+    assert_eq!(view.update(cx, |v, _| v.cursor), Some(1));
+}
+
+#[gpui::test]
+fn grouping_by_name_size_and_date_uses_field_values(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let folder = r"C:\field-groups";
+    fs.insert_dir(
+        folder,
+        vec![file("图片", 0), file("文件", 12), file("文稿", 16 * 1024)],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), folder);
+    wait_until(cx, &view, "load", loaded(folder));
+    apply_prefs(cx);
+    for (col, expected) in [
+        (Col::Name, vec![("图".into(), 1), ("文".into(), 2)]),
+        (
+            Col::Size,
+            vec![
+                (t!("group.size_small").into_owned(), 1),
+                (t!("group.size_tiny").into_owned(), 1),
+                (t!("group.size_empty").into_owned(), 1),
+            ],
+        ),
+        (Col::Modified, vec![(t!("group.unknown").into_owned(), 3)]),
+    ] {
+        let (x, y) = header_x(&view, cx, col);
+        right_click_header(cx, x, y);
+        run_command(&view, cx, MenuCommand::GroupBy(Some(col)));
+        assert_eq!(view.update(cx, |v, _| group_headings(v)), expected);
+    }
+}
+
+#[gpui::test]
+fn grouping_by_dimensions_updates_as_picture_headers_arrive(cx: &mut TestAppContext) {
+    let dir = r"C:\dimension-groups";
+    let (view, cx) = setup(
+        cx,
+        dimensions_fs(dir, &[(40, 30), (50, 20), (40, 30)]),
+        Arc::default(),
+        dir,
+    );
+    wait_until(cx, &view, "load", loaded(dir));
+    let (x, y) = header_x(&view, cx, Col::Name);
+    right_click_header(cx, x, y);
+    run_command(&view, cx, MenuCommand::GroupBy(Some(Col::Dimensions)));
+    wait_until(cx, &view, "two image sizes and a text file", |v| {
+        group_headings(v)
+            == [
+                ("40 × 30".into(), 2),
+                ("50 × 20".into(), 1),
+                (t!("group.unknown").into_owned(), 1),
+            ]
+    });
+}
+
 /// Drags `col`'s divider (on its right edge) by `dx`.
 fn drag_divider(view: &Entity<Explorer>, cx: &mut VisualTestContext, col: Col, dx: Pixels) {
     let (x, y) = divider_x(view, cx, col);

@@ -270,6 +270,7 @@ impl Explorer {
                     });
                 }
             }
+            C::GroupBy(col) => self.set_header_grouping(col, cx),
             C::ToggleColumn(col) => {
                 SettingsStore::global(cx).update(cx, |store, cx| {
                     store.update(

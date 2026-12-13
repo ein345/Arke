@@ -61,7 +61,8 @@ struct Node {
 
 /// The flattened list for one state of the folder shown and the expansions.
 struct FlatCache {
-    key: (Gen, u64, usize, u64),
+    key: (Gen, u64, u64),
+    roots: super::groups::ListOf,
     entries: Arc<Vec<Entry>>,
     rows: Arc<Vec<TreeRow>>,
 }
@@ -136,17 +137,19 @@ impl Explorer {
             return None;
         }
         let model = self.model.as_ref()?;
-        let key = (
-            model.generation,
-            model.version,
-            Arc::as_ptr(&model.entries) as usize,
-            self.tree.revision,
-        );
-        if let Some(cached) = self.tree.flat.borrow().as_ref().filter(|c| c.key == key) {
+        let roots = self.header_grouped_entries(&model.entries);
+        let key = (model.generation, model.version, self.tree.revision);
+        if let Some(cached) = self
+            .tree
+            .flat
+            .borrow()
+            .as_ref()
+            .filter(|c| c.key == key && c.roots.is(&roots))
+        {
             return Some((Arc::clone(&cached.entries), Arc::clone(&cached.rows)));
         }
         let nodes = &self.tree.nodes;
-        let flat = core_tree::flatten(&model.entries, |name| match nodes.get(name) {
+        let flat = core_tree::flatten(&roots, |name| match nodes.get(name) {
             None => Expansion::Collapsed,
             Some(node) if node.model.entries.is_empty() && !node.model.complete => {
                 Expansion::Loading
@@ -157,6 +160,7 @@ impl Explorer {
         let rows = Arc::new(flat.rows);
         *self.tree.flat.borrow_mut() = Some(FlatCache {
             key,
+            roots: super::groups::ListOf::new(&roots),
             entries: Arc::clone(&entries),
             rows: Arc::clone(&rows),
         });

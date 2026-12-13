@@ -1,5 +1,6 @@
-//! Group-by view (off by default). The details view splits into sections by the sort column,
-//! each with a header row.
+//! Collapsible sections for the file list. Automatic grouping follows the sort column.
+//! In Details, the header can choose a different column for the current folder. The
+//! [`header`] module orders the roots by that field, keeping the sort within each section.
 //!
 //! - Date modified uses relative buckets (today, yesterday, earlier this week, ...), then years.
 //!   Size uses the same buckets as Windows. Name groups by first letter. Folders kept apart (first
@@ -16,6 +17,8 @@
 //! - Grid view groups too. List rows must have uniform height, so the unit is a smaller slot:
 //!   a header takes one slot, a row of tiles takes [`TILE_SLOTS`] (drawn in its first slot and
 //!   overflowing down; when scrolled mid-row, the top slot draws the row upward).
+
+mod header;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -96,6 +99,7 @@ impl GroupCache {
 /// The list's sections: which are collapsed and the layouts made from them. Only this module
 /// reads or changes them; the rest of the pane asks whether any is collapsed.
 pub(super) struct Sections {
+    header: header::HeaderGrouping,
     /// The layouts last made of the list (rows, or tiles in the grid).
     cache: GroupCache,
     /// Labels of the collapsed sections of the folder on show (#287); not saved.
@@ -105,6 +109,7 @@ pub(super) struct Sections {
 impl Sections {
     pub(super) fn new() -> Self {
         Self {
+            header: header::HeaderGrouping::default(),
             cache: GroupCache::default(),
             collapsed: HashSet::new(),
         }
@@ -322,8 +327,12 @@ pub(crate) fn day_buckets(shell: &dyn crate::shell::Shell) -> Today {
 
 /// Date section label.
 fn date_group(t: Option<SystemTime>, today: Today) -> String {
+    date_label(today.section(t))
+}
+
+fn date_label(section: arke_core::DateSection) -> String {
     use arke_core::DateSection as D;
-    let key = match today.section(t) {
+    let key = match section {
         D::Unknown => "group.unknown",
         D::Future => "group.future",
         D::Today => "group.today",
@@ -339,28 +348,46 @@ fn date_group(t: Option<SystemTime>, today: Today) -> String {
 }
 
 /// Size section, using the same buckets as Windows.
-fn size_group(entry: &Entry) -> String {
+fn size_bucket(bytes: u64) -> usize {
     const KB: u64 = 1024;
     const MB: u64 = 1024 * KB;
     const GB: u64 = 1024 * MB;
-    let key = match entry.size {
-        0 => "group.size_empty",
-        s if s < 16 * KB => "group.size_tiny",
-        s if s < MB => "group.size_small",
-        s if s < 128 * MB => "group.size_medium",
-        s if s < GB => "group.size_large",
-        s if s < 4 * GB => "group.size_huge",
-        _ => "group.size_gigantic",
-    };
-    t!(key).into_owned()
+    [1, 16 * KB, MB, 128 * MB, GB, 4 * GB].partition_point(|&limit| bytes >= limit)
 }
 
-/// Name section: first ASCII letter, with one section for digits and one for everything else.
-fn name_group(entry: &Entry) -> String {
-    match entry.name.chars().next() {
-        Some(c) if c.is_ascii_alphabetic() => c.to_ascii_uppercase().to_string(),
+fn size_label(bucket: usize) -> String {
+    let keys = [
+        "group.size_empty",
+        "group.size_tiny",
+        "group.size_small",
+        "group.size_medium",
+        "group.size_large",
+        "group.size_huge",
+        "group.size_gigantic",
+    ];
+    t!(keys[bucket]).into_owned()
+}
+
+/// Name section for the initial shown, with digits in a shared section.
+fn name_group(initial: Option<char>) -> String {
+    match initial {
+        Some(c) if c.is_alphabetic() => c.to_uppercase().collect(),
         Some(c) if c.is_ascii_digit() => "0–9".into(),
         _ => t!("group.other").into_owned(),
+    }
+}
+
+fn extension_group(entry: &Entry) -> String {
+    match entry.extension() {
+        "" => t!("group.no_extension").into_owned(),
+        ext => ext.to_uppercase(),
+    }
+}
+
+fn attributes_group(entry: &Entry) -> String {
+    match entry.attributes_shown() {
+        "" => t!("group.no_attributes").into_owned(),
+        letters => letters.to_owned(),
     }
 }
 
@@ -373,21 +400,15 @@ fn group_of(entry: &Entry, column: SortColumn, folders_apart: bool, today: Today
         return arke_core::format::type_label(entry);
     }
     match column {
-        SortColumn::Name => name_group(entry),
+        SortColumn::Name => name_group(entry.name.chars().next().filter(char::is_ascii)),
         SortColumn::Modified => date_group(entry.modified, today),
         // By Dimensions too: pixel counts arrive in the background, so sections can't be made from
         // them without regrouping as they come; the sections are the pictures' types instead.
         SortColumn::Type | SortColumn::Dimensions => arke_core::format::type_label(entry),
-        SortColumn::Size => size_group(entry),
+        SortColumn::Size => size_label(size_bucket(entry.size)),
         SortColumn::Created => date_group(entry.created, today),
-        SortColumn::Extension => match entry.extension() {
-            "" => t!("group.no_extension").into_owned(),
-            ext => ext.to_uppercase(),
-        },
-        SortColumn::Attributes => match entry.attributes_shown() {
-            "" => t!("group.no_attributes").into_owned(),
-            letters => letters.to_owned(),
-        },
+        SortColumn::Extension => extension_group(entry),
+        SortColumn::Attributes => attributes_group(entry),
     }
 }
 
@@ -401,18 +422,32 @@ fn build(
     today: Today,
     collapsed: &HashSet<SharedString>,
 ) -> (Vec<Row>, Vec<u32>) {
+    build_rows(
+        entries,
+        depth,
+        |entry| group_of(entry, column, folders_apart, today).into(),
+        collapsed,
+    )
+}
+
+fn build_rows(
+    entries: &[Entry],
+    depth: impl Fn(usize) -> u16,
+    mut label_for: impl FnMut(&Entry) -> SharedString,
+    collapsed: &HashSet<SharedString>,
+) -> (Vec<Row>, Vec<u32>) {
     let mut rows = Vec::with_capacity(entries.len() + 16);
     let mut row_of = Vec::with_capacity(entries.len());
-    let mut current: Option<String> = None;
+    let mut current: Option<SharedString> = None;
     let mut header_at = 0usize;
     let mut hide = false;
     for (ix, entry) in entries.iter().enumerate() {
         let nested = depth(ix) > 0 && current.is_some();
         if !nested {
-            let group = group_of(entry, column, folders_apart, today);
-            if current.as_deref() != Some(group.as_str()) {
+            let group = label_for(entry);
+            if current.as_ref() != Some(&group) {
                 header_at = rows.len();
-                let label = SharedString::from(group.clone());
+                let label = group.clone();
                 hide = collapsed.contains(&label);
                 rows.push(Row::Header {
                     label,
@@ -472,7 +507,7 @@ impl Explorer {
     /// Whether to group: setting on, details view, not search results or column view. Expanded
     /// folders keep their items under themselves, in the folder's section (#279).
     pub(super) fn grouping(&self) -> bool {
-        self.display.group_rows
+        self.header_group_column().is_some()
             && self.view_mode == ViewMode::Details
             && !self.search.mode
             && !self.columns_active()
@@ -606,14 +641,34 @@ impl Explorer {
                 .and_then(|rows| rows.get(ix))
                 .map_or(0, |r| r.depth)
         };
-        let (rows, row_of) = build(
-            &view,
-            depth,
-            self.sort.column,
-            folders_apart,
-            today,
-            &self.sections.collapsed,
-        );
+        let (rows, row_of) = if let Some(grouped) = self.sections.header.ordered.borrow().as_ref()
+            && self.explicit_group_column().is_some()
+        {
+            let mut labels = grouped
+                .sections
+                .iter()
+                .flat_map(|(label, count)| std::iter::repeat_n(label, *count));
+            build_rows(
+                &view,
+                depth,
+                |_| {
+                    labels
+                        .next()
+                        .expect("one section label per top-level item")
+                        .clone()
+                },
+                &self.sections.collapsed,
+            )
+        } else {
+            build(
+                &view,
+                depth,
+                self.sort.column,
+                folders_apart,
+                today,
+                &self.sections.collapsed,
+            )
+        };
         let hidden = hidden_ranges(&rows);
         let groups = Rc::new(Groups {
             list: ListOf::new(&view),

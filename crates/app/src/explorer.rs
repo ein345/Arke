@@ -1502,7 +1502,9 @@ impl Explorer {
         self.display.status_chip = settings.status_chip;
         if self.display.group_rows != settings.group_rows {
             self.display.group_rows = settings.group_rows;
+            self.reset_header_grouping();
             self.ensure_sorted(cx);
+            self.resolve_cursor();
         }
         self.display.show_thumbnails = settings.show_thumbnails;
         self.display.network_thumbnails = settings.network_thumbnails;

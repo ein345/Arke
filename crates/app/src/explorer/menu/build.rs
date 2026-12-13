@@ -974,8 +974,8 @@ impl Explorer {
             .is_some_and(arke_core::Entry::is_link)
     }
 
-    /// Right-click on the Details header: every optional column with a check mark when shown (the
-    /// same switches as Settings), and putting the order back.
+    /// The Details header menu groups by the clicked or another visible column, toggles
+    /// optional columns, and restores their order.
     pub(crate) fn open_header_menu(
         &mut self,
         position: Point<Pixels>,
@@ -983,16 +983,67 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         use crate::prefs::Col;
-        let mut entries: Vec<MenuEntry> = Col::ALL
-            .into_iter()
-            .filter(|col| Col::MOVABLE.contains(col))
-            .map(|col| {
-                MenuEntry::Item(MenuItem {
-                    checked: col.shown(),
-                    ..action(col.label(), MenuCommand::ToggleColumn(col), true)
-                })
-            })
-            .collect();
+        let active = self.header_group_column();
+        let mut entries = Vec::new();
+        if active.is_some() {
+            entries.push(item(
+                t!("menu.stop_grouping"),
+                None,
+                MenuCommand::GroupBy(None),
+            ));
+        }
+        let clicked = self
+            .header_columns()
+            .find(|(_, left, width)| position.x >= *left && position.x < *left + *width);
+        if let Some((col, _, _)) = clicked {
+            entries.push(item(
+                t!("menu.group_by_column", column = col.label()),
+                None,
+                MenuCommand::GroupBy(Some(col)),
+            ));
+        }
+        let mut fields = vec![checked_item(
+            t!("settings.value_none"),
+            None,
+            MenuCommand::GroupBy(None),
+            active.is_none(),
+        )];
+        fields.extend(
+            std::iter::once(Col::Name)
+                .chain(self.detail_columns())
+                .map(|col| {
+                    checked_item(
+                        col.label(),
+                        None,
+                        MenuCommand::GroupBy(Some(col)),
+                        active == Some(col),
+                    )
+                }),
+        );
+        entries.push(MenuEntry::Submenu {
+            label: t!("menu.group_by").into(),
+            access: None,
+            enabled: true,
+            icon: None,
+            glyph: None,
+            children: fields,
+            shell: false,
+            lazy: None,
+            key: None,
+            pin: None,
+        });
+        entries.push(MenuEntry::Separator);
+        entries.extend(
+            Col::ALL
+                .into_iter()
+                .filter(|col| Col::MOVABLE.contains(col))
+                .map(|col| {
+                    MenuEntry::Item(MenuItem {
+                        checked: col.shown(),
+                        ..action(col.label(), MenuCommand::ToggleColumn(col), true)
+                    })
+                }),
+        );
         entries.push(MenuEntry::Separator);
         entries.push(item_if(
             crate::prefs::order() != Col::MOVABLE,

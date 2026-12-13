@@ -510,7 +510,9 @@ impl Explorer {
         if self.folder_sizes.waiting.is_empty() {
             return;
         }
-        let names: Vec<Arc<str>> = if self.sort.uses(arke_core::SortColumn::Size) {
+        let names: Vec<Arc<str>> = if self.sort.uses(arke_core::SortColumn::Size)
+            || self.explicit_group_column() == Some(crate::prefs::Col::Size)
+        {
             // In the list's order (the worker takes one at a time): a map's order was random, so
             // a slow folder could come first and hold up the rest at random.
             let in_list: Vec<Arc<str>> = self.model.as_ref().map_or_default(|m| {

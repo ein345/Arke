@@ -52,6 +52,7 @@ impl Explorer {
     pub(crate) fn list_sort(&self) -> SortSpec {
         // The photo wall has no sections: its timeline runs over the list instead (#289).
         let grouped = self.display.group_rows
+            && (self.view_mode != ViewMode::Details || self.follows_group_setting())
             && !matches!(self.view_mode, ViewMode::Columns | ViewMode::Photos);
         let spec = SortSpec {
             sections: grouped.then(|| groups::day_buckets(self.services.shell.as_ref())),
@@ -254,12 +255,12 @@ impl Explorer {
         {
             // Keep the previous result while the filter recomputes so the full list doesn't flash
             // back.
-            return Some(Arc::clone(&f.entries));
+            return Some(self.header_grouped_entries(&f.entries));
         }
         if let Some(tree) = self.tree_view() {
             return Some(tree);
         }
-        Some(Arc::clone(&model.entries))
+        Some(self.header_grouped_entries(&model.entries))
     }
 
     /// No name and no filters to search for (blank, or `content:""` still being typed).

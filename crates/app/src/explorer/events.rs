@@ -578,6 +578,9 @@ impl Explorer {
     fn commit_navigation(&mut self, pending: PendingNav, path: &Path, sorted_by: SortSpec) -> bool {
         self.failed = None;
         let previous = self.model.as_ref().map(|m| m.path.clone());
+        if previous.as_deref() != Some(path) {
+            self.reset_header_grouping();
+        }
         // Where the pane was: the page over it, else the folder.
         let from = self.here();
         let to = Location::Folder(path.to_path_buf());

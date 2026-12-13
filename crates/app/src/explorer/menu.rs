@@ -230,6 +230,8 @@ pub(crate) enum MenuCommand {
     ViewPhotos,
     /// Background menu "Sort by": sort by this column, as the Sort button's flyout does.
     SortBy(arke_core::SortColumn),
+    /// Details header: group this folder by the field, or stop grouping.
+    GroupBy(Option<crate::prefs::Col>),
     /// Background menu "Sort by": ascending (`true`) or descending.
     SortDirection(bool),
     RevealInExplorer,

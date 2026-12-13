@@ -47,6 +47,7 @@ enum LinkState {
 /// Link targets of the folder shown, read in the background once per listing version.
 #[derive(Default)]
 struct LinkTargets {
+    revision: u64,
     /// Listing generation the targets belong to; a new folder or refresh starts over.
     generation: Option<Gen>,
     /// Listing generation and version, and Details tree revision, last scanned for links.
@@ -69,6 +70,10 @@ pub(super) struct DetailsView {
 }
 
 impl DetailsView {
+    pub(super) const fn link_revision(&self) -> u64 {
+        self.link_targets.revision
+    }
+
     pub(super) fn new() -> Self {
         Self {
             resized: false,
@@ -735,7 +740,10 @@ impl Explorer {
     /// Before each render: with the Link target column on, read the targets of links in a new or
     /// changed listing on a background thread.
     pub(super) fn sync_link_targets(&mut self) {
-        if !Col::LinkTarget.shown() || self.view_mode != ViewMode::Details || self.search.mode {
+        if (!Col::LinkTarget.shown() && self.explicit_group_column() != Some(Col::LinkTarget))
+            || self.view_mode != ViewMode::Details
+            || self.search.mode
+        {
             return;
         }
         let Some(model) = &self.model else { return };
@@ -796,13 +804,14 @@ impl Explorer {
             });
             self.details.link_targets.targets.insert(name, state);
         }
+        self.details.link_targets.revision += 1;
         cx.notify();
     }
 
     /// The Link target column's text for `entry`, which a screen reader reads with its row as it
     /// reads the other columns: the target once read, while the column is shown.
     pub(super) fn link_target_text(&self, entry: &Entry) -> Option<SharedString> {
-        if !Col::LinkTarget.shown()
+        if (!Col::LinkTarget.shown() && self.explicit_group_column() != Some(Col::LinkTarget))
             || self.view_mode != ViewMode::Details
             || self.search.mode
             || !entry.is_link()
@@ -815,22 +824,25 @@ impl Explorer {
         }
     }
 
-    /// Tests: each header column's left edge and width, in window coordinates.
+    /// Each visible column's bounds along the header, including horizontal scrolling.
     #[cfg(test)]
     pub(crate) fn header_columns_for_test(&self) -> Vec<(Col, Pixels, Pixels)> {
+        self.header_columns().collect()
+    }
+
+    pub(crate) fn header_columns(&self) -> impl Iterator<Item = (Col, Pixels, Pixels)> + '_ {
         let mut left = self.list_bounds.get().left()
             + theme::list_inset()
             + layout::row_pad_l()
             + self.measured.header_x.get().unwrap_or_default();
         std::iter::once(Col::Name)
             .chain(self.detail_columns())
-            .map(|col| {
+            .map(move |col| {
                 let width = self.column_width(col);
                 let at = left;
                 left += width + layout::col_gap();
                 (col, at, width)
             })
-            .collect()
     }
 
     /// Tests: the Details row's width (`None` where rows span the list).

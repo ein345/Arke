@@ -210,6 +210,7 @@ impl Explorer {
     fn before_render(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.on_frame(window, cx);
         self.follow_localized(cx);
+        self.sync_header_groups();
         // Windows' type names arrive after the first sort: order by what the column shows.
         if self.sort.uses(SortColumn::Type)
             && self.resort.type_names != Some(arke_core::format::type_names_version())

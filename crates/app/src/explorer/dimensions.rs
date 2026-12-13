@@ -62,7 +62,7 @@ pub(super) struct Dimensions {
     /// Asked for, not answered yet.
     pending: HashSet<Arc<str>>,
     /// Goes up whenever something was learned.
-    revision: u64,
+    pub(super) revision: u64,
     /// The listing (generation, version) the whole folder was last looked through for a sort: every
     /// picture in it is known or asked for, so it needn't be looked through again.
     scanned: Option<(Gen, u64)>,
@@ -176,7 +176,8 @@ impl Explorer {
     /// the headers of the pictures on screen, or of the whole folder for the sort, on a
     /// background thread.
     pub(super) fn sync_dimensions(&mut self, cx: &mut Context<Self>) {
-        let sorting = self.sort.uses(SortColumn::Dimensions);
+        let sorting = self.sort.uses(SortColumn::Dimensions)
+            || self.explicit_group_column() == Some(Col::Dimensions);
         let shown = Col::Dimensions.shown() && self.view_mode == ViewMode::Details;
         if self.search.mode || !(sorting || shown) {
             self.dimensions.stop();

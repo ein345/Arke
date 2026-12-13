@@ -271,6 +271,39 @@ menu.open_terminal:
   ru: "Открыть в Терминале"
   fr: "Ouvrir dans Terminal"
   ko: "터미널에서 열기"
+menu.group_by:
+  en: Group by
+  zh-TW: 分組依據
+  zh-CN: 分组依据
+  de: Gruppieren nach
+  es: Agrupar por
+  pt-BR: Agrupar por
+  ja: グループ化の基準
+  ru: Группировать по
+  fr: Grouper par
+  ko: 그룹화 기준
+menu.group_by_column:
+  en: Group by %{column}
+  zh-TW: 依「%{column}」分組
+  zh-CN: 以“%{column}”分组
+  de: Nach %{column} gruppieren
+  es: Agrupar por %{column}
+  pt-BR: Agrupar por %{column}
+  ja: 「%{column}」でグループ化
+  ru: Группировать по полю «%{column}»
+  fr: Grouper par %{column}
+  ko: "%{column} 기준으로 그룹화"
+menu.stop_grouping:
+  en: Stop grouping
+  zh-TW: 停止分組
+  zh-CN: 停止分组
+  de: Gruppierung aufheben
+  es: Dejar de agrupar
+  pt-BR: Parar de agrupar
+  ja: グループ化を解除
+  ru: Отключить группировку
+  fr: Dissocier les groupes
+  ko: 그룹화 해제
 menu.reset_column_order:
   en: Reset column order
   zh-TW: 重設欄位順序
