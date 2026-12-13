@@ -73,8 +73,8 @@ pub(crate) enum PreviewEvent {
     },
     /// Open with: the system's app chooser for `path`.
     OpenWith(PathBuf),
-    /// Copy the item's path.
-    CopyPath { path: PathBuf, is_dir: bool },
+    /// A clipboard action on the selection in the owning pane.
+    Clipboard(SelectionClipboard),
     /// The item's Properties.
     Properties { path: PathBuf, is_dir: bool },
     /// A row of a previewed folder was clicked: enter `dir` and select `name` there.
@@ -92,6 +92,14 @@ pub(crate) enum PreviewEvent {
     /// A right click on the previewed text, at `position` (window coordinates): the menu with
     /// Copy and Select all.
     TextMenu { position: Point<Pixels> },
+}
+
+/// Clipboard commands offered by the single-item preview and the selection summary.
+#[derive(Clone, Copy)]
+pub(crate) enum SelectionClipboard {
+    CopyPath,
+    Copy,
+    Cut,
 }
 
 /// The preview of one pane: the item on screen, its reads, scrolling, zoom and video. It redraws
@@ -428,9 +436,8 @@ impl PreviewPane {
     // ───────────────────────── Rendering ─────────────────────────
 
     /// Under the preview, like File Explorer's details pane: the kind's icon and the name on the
-    /// left, the item's actions as icon buttons on the right. The row wraps: when the name and the
-    /// actions don't fit side by side (a narrow pane, a long name), the actions move to a line of
-    /// their own and the name gets the whole width, wrapping instead of being cut.
+    /// left, the item's actions as icon buttons on the right. Each group of actions can move
+    /// to its own line when space is short, and a long name wraps instead of being cut.
     pub(super) fn pane_title(preview: &Preview, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
@@ -469,11 +476,11 @@ impl PreviewPane {
                     .ml_auto()
                     .child(Self::pane_actions(preview, cx)),
             )
+            .child(Self::clipboard_actions(cx).ml_auto())
             .into_any_element()
     }
 
-    /// Open, Open with, Copy path, Properties: what the context menu offers most for one item. Quiet
-    /// on purpose (small, with a light hover), so the preview stays the thing to look at.
+    /// Open, Open with and Properties for the file beside these buttons.
     pub(super) fn pane_actions(preview: &Preview, cx: &mut Context<Self>) -> AnyElement {
         let is_dir = preview.entry.is_dir_like();
         div()
@@ -510,20 +517,6 @@ impl PreviewPane {
                 ))
             })
             .child(quiet_button(
-                "pane-copy-path",
-                crate::assets::Icon::CopyPath,
-                true,
-                t!("menu.copy_path"),
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    if let Some(p) = this.preview.as_ref() {
-                        cx.emit(PreviewEvent::CopyPath {
-                            path: p.path.clone(),
-                            is_dir: p.entry.is_dir_like(),
-                        });
-                    }
-                }),
-            ))
-            .child(quiet_button(
                 "pane-properties",
                 crate::assets::Icon::Info,
                 true,
@@ -538,6 +531,19 @@ impl PreviewPane {
                 }),
             ))
             .into_any_element()
+    }
+
+    /// The selection's clipboard actions, kept together when the title wraps.
+    fn clipboard_actions(cx: &Context<Self>) -> gpui::Div {
+        let preview_view = cx.weak_entity();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_2())
+            .children(selection_clipboard_buttons(move |action, _, cx| {
+                let _ = preview_view.update(cx, |_, cx| cx.emit(PreviewEvent::Clipboard(action)));
+            }))
     }
 
     /// The details as a titled list: label on the left, value on the right, grouped by spacing
@@ -1344,6 +1350,7 @@ impl PreviewPane {
                         .text_color(theme::text_subtle())
                         .child(summary),
                 )
+                .child(Self::clipboard_actions(cx).ml_auto())
                 .child(
                     div()
                         .flex_1()
@@ -1702,6 +1709,39 @@ pub(super) fn quiet_button(
         .into_div()
         .when(enabled, |d| d.on_click(on_click))
         .tooltip_below(tip)
+}
+
+pub(super) fn selection_clipboard_buttons(
+    run: impl Fn(SelectionClipboard, &mut Window, &mut gpui::App) + Clone + 'static,
+) -> [AnyElement; 3] {
+    use crate::assets::Icon;
+    [
+        (
+            SelectionClipboard::CopyPath,
+            "pane-copy-path",
+            Icon::CopyPath,
+            t!("menu.copy_address"),
+        ),
+        (
+            SelectionClipboard::Copy,
+            "pane-copy-files",
+            Icon::Copy,
+            t!("sel.copy"),
+        ),
+        (
+            SelectionClipboard::Cut,
+            "pane-cut-files",
+            Icon::Cut,
+            t!("sel.cut"),
+        ),
+    ]
+    .map(|(action, id, icon, tip)| {
+        let run = run.clone();
+        quiet_button(id, icon, true, tip, move |_, window, cx| {
+            run(action, window, cx)
+        })
+        .into_any_element()
+    })
 }
 
 /// "12 files, 3 folders · 4.2 MB unpacked"

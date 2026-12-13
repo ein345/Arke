@@ -197,6 +197,59 @@ fn wide_preview_pane_keeps_the_name_beside_the_actions(cx: &mut TestAppContext) 
     assert!(!labels(&rows).contains(&t!("col.created").as_ref()));
 }
 
+/// The same clipboard buttons act on every selected file in either preview layout.
+#[gpui::test]
+fn preview_clipboard_buttons_apply_to_one_or_multiple_files(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let folder = Path::new(r"C:\p");
+    fs.insert_dir(r"C:\p", vec![file("a.txt", 1), file("b.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "previewed", previewed);
+    let click = |cx: &mut VisualTestContext, id| {
+        let at = bounds(cx, id).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+
+    for names in [&["a.txt"][..], &["a.txt", "b.txt"][..]] {
+        view.update(cx, |v, cx| {
+            v.selection
+                .select_names(names.iter().copied().map(Arc::from));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let paths: Vec<_> = names.iter().map(|name| folder.join(name)).collect();
+
+        click(cx, "pane-copy-path");
+        wait_shell("selection paths on the clipboard", || {
+            shell.clipboard_text.lock().is_some()
+        });
+        let expected = paths
+            .iter()
+            .map(|p| format!("\"{}\"", arke_core::path::display_slashes(p)))
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        assert_eq!(shell.clipboard_text.lock().take(), Some(expected));
+
+        for (id, cut) in [("pane-copy-files", false), ("pane-cut-files", true)] {
+            click(cx, id);
+            wait_shell("selected files on the clipboard", || {
+                shell
+                    .clipboard()
+                    .is_some_and(|c| c.paths == paths && c.cut == cut)
+            });
+        }
+    }
+}
+
 /// A search hit that came without a creation time gets it from a stat off the UI thread (the
 /// fake file system asserts that), so its Info list has the row too.
 #[gpui::test]

@@ -77,6 +77,7 @@ use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
 pub(super) use pane::preview_frame;
 pub(crate) use pane::{PreviewEvent, PreviewPane, PreviewProps};
+use pane::{SelectionClipboard, selection_clipboard_buttons};
 pub(crate) use pdf_pane::RenderedPage;
 pub(super) use select::{TextSelect, select_runs, text_piece};
 use text::TextHead;
@@ -527,9 +528,7 @@ impl Explorer {
                 }
             }
             PreviewEvent::OpenWith(path) => self.choose_app(path.clone(), window),
-            PreviewEvent::CopyPath { path, is_dir } => {
-                self.copy_paths(&[(path.clone(), *is_dir)]);
-            }
+            PreviewEvent::Clipboard(action) => self.preview_clipboard(*action, cx),
             PreviewEvent::Properties { path, is_dir } => {
                 self.open_properties(vec![(path.clone(), *is_dir)], cx);
             }
@@ -550,6 +549,19 @@ impl Explorer {
             PreviewEvent::TextMenu { position } => {
                 self.open_preview_text_menu(*position, window, cx);
             }
+        }
+    }
+
+    fn preview_clipboard(&mut self, action: SelectionClipboard, cx: &mut Context<Self>) {
+        match action {
+            SelectionClipboard::CopyPath => {
+                let targets = self.menu_targets();
+                if !targets.is_empty() {
+                    self.copy_paths(&targets);
+                }
+            }
+            SelectionClipboard::Copy => self.put_on_clipboard(false, cx),
+            SelectionClipboard::Cut => self.put_on_clipboard(true, cx),
         }
     }
 
@@ -1001,32 +1013,49 @@ impl Explorer {
     /// Side preview pane (inside the paper, right of the list).
     /// What the preview pane shows, for screen readers: the item's name and details.
     pub(super) fn preview_a11y_description(&self, cx: &gpui::App) -> Option<String> {
-        if self.selection.len() > 1 && !self.search.mode {
-            return Some(tn!("preview.selected", self.selection.len()).into_owned());
+        let count = self.preview_selection_count();
+        if count > 1 {
+            return Some(tn!("preview.selected", count).into_owned());
         }
         self.preview.read(cx).a11y_description()
     }
 
-    pub(super) fn render_preview_pane(&self) -> Option<AnyElement> {
+    pub(super) fn render_preview_pane(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if !self.preview_shown() || self.quick_look.open {
             return None;
         }
-        Some(self.side_preview(|| {
-            preview_frame(self.measured.fit.preview_w)
-                .border_l_1()
-                .border_color(theme::line())
-        }))
+        Some(self.side_preview(
+            || {
+                preview_frame(self.measured.fit.preview_w)
+                    .border_l_1()
+                    .border_color(theme::line())
+            },
+            cx,
+        ))
     }
 
     /// What the side preview shows: a summary of a multiple selection in `frame` (previewing the
     /// cursor item means little then), else the preview, which draws its own frame from the
     /// props (`sync_preview` hands them over before this is drawn). Drawn as its own view, the
     /// preview redraws without this pane when a read lands.
-    pub(super) fn side_preview(&self, frame: impl FnOnce() -> gpui::Div) -> AnyElement {
-        if self.selection.len() > 1 && !self.search.mode {
-            return self.selection_summary(frame());
+    pub(super) fn side_preview(
+        &self,
+        frame: impl FnOnce() -> gpui::Div,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let count = self.preview_selection_count();
+        if count > 1 {
+            return self.selection_summary(frame(), count, cx);
         }
         self.preview.clone().into_any_element()
+    }
+
+    fn preview_selection_count(&self) -> usize {
+        if self.search.mode {
+            self.search_selected_count()
+        } else {
+            self.selection.len()
+        }
     }
 
     /// Modified-date range of the selection, from its oldest and newest modified time (a single
@@ -1046,8 +1075,7 @@ impl Explorer {
     }
 
     /// Multi-select summary: count, files and folders, total size, modified range, counts by kind.
-    fn selection_summary(&self, pane: gpui::Div) -> AnyElement {
-        let count = self.selection.len();
+    fn selection_summary(&self, pane: gpui::Div, count: usize, cx: &Context<Self>) -> AnyElement {
         let subtle = |text: String| {
             div()
                 .text_size(theme::fs_12())
@@ -1060,6 +1088,19 @@ impl Explorer {
                 .text_size(theme::fs_15())
                 .child(tn!("preview.selected", count).into_owned()),
         );
+        let view = cx.weak_entity();
+        let actions = div()
+            .flex()
+            .flex_none()
+            .justify_end()
+            .gap(theme::s_2())
+            .children(selection_clipboard_buttons(move |action, _, cx| {
+                let _ = view.update(cx, |this, cx| this.preview_clipboard(action, cx));
+            }));
+        // Search selections can span folders. Folder totals use the list in the current folder.
+        if self.search.mode {
+            return pane.child(actions).into_any_element();
+        }
         // The list on screen, so items in expanded tree folders count too.
         if self.view().is_none() {
             return pane.into_any_element();
@@ -1067,11 +1108,12 @@ impl Explorer {
         if count > super::view::SIZE_SUM_MAX {
             return pane
                 .child(subtle(t!("preview.too_many").into_owned()))
+                .child(actions)
                 .into_any_element();
         }
         // Counted once for the list and the selection, not on every frame.
         let (Some(totals), Some(kinds)) = (self.selection_totals(), self.selection_kinds()) else {
-            return pane.into_any_element();
+            return pane.child(actions).into_any_element();
         };
         let (files, dirs) = (totals.files, totals.dirs);
         let mut rows: Vec<(String, String)> = Vec::new();
@@ -1102,6 +1144,7 @@ impl Explorer {
         };
         pane.child(subtle(parts.into_owned()))
             .child(PreviewPane::details_grid(rows))
+            .child(actions)
             .child(
                 div()
                     .mt(theme::s_8())
