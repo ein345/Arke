@@ -177,9 +177,12 @@ enum Target {
     Tray,
 }
 
-/// Left edge of the address field at the start of a resize.
+/// The address field's left edge and the space shared with Search at the start of a resize.
 #[derive(Clone, Copy, Debug)]
-struct AddressResize(Pixels);
+struct AddressResize {
+    left: Pixels,
+    paired_width: Option<Pixels>,
+}
 
 #[derive(Clone, Copy, Debug)]
 struct DraggedPiece {
@@ -554,11 +557,20 @@ fn land(s: &mut Settings, target: Target, item: Item, scene: Scene) -> Option<St
 }
 
 fn resize_address(e: &DragMoveEvent<AddressResize>, _: &mut Window, cx: &mut App) {
-    let width = e.event.position.x - e.drag(cx).0;
-    let logical = (f32::from(width) / f32::from(theme::scaled_px(1.)))
-        .round()
-        .clamp(70., 8192.) as u16;
-    change(cx, |s| s.address_width = Some(logical));
+    let drag = e.drag(cx);
+    let logical = |width| {
+        (f32::from(width) / f32::from(theme::scaled_px(1.)))
+            .round()
+            .clamp(70., 8192.) as u16
+    };
+    let address = logical(e.event.position.x - drag.left);
+    let search = drag
+        .paired_width
+        .map(|total| logical(total - theme::scaled_px(f32::from(address))));
+    change(cx, |s| {
+        s.address_width = Some(address);
+        s.paired_search_width = search;
+    });
 }
 
 /// The sidebar's rows sliding with their sections (`Sidebar::sections_flip`).
@@ -1447,6 +1459,15 @@ impl Paint {
                     field = field.flex_initial().w(theme::scaled_px(f32::from(w)));
                 }
                 if let Some(bounds) = self.drawn.get(&Mark::Tile(item)) {
+                    let paired_width = self
+                        .drawn
+                        .get(&Mark::Tile(Item::Search))
+                        .filter(|search| (search.top() - bounds.top()).abs() < px(1.))
+                        .map(|search| bounds.size.width + search.size.width);
+                    let resize = AddressResize {
+                        left: bounds.left(),
+                        paired_width,
+                    };
                     field = field.child(
                         div()
                             .id("layout-address-resize")
@@ -1461,9 +1482,7 @@ impl Paint {
                             .items_center()
                             .justify_center()
                             .child(div().w(px(2.)).h(theme::s_16()).bg(theme::line_strong()))
-                            .on_drag(AddressResize(bounds.left()), |_, _, _, cx| {
-                                cx.new(|_| gpui::Empty)
-                            }),
+                            .on_drag(resize, |_, _, _, cx| cx.new(|_| gpui::Empty)),
                     );
                 }
             }

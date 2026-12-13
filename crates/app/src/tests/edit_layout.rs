@@ -26,6 +26,17 @@ fn settle(cx: &mut VisualTestContext) {
     }
 }
 
+fn resize(cx: &mut VisualTestContext, width: f32, height: f32) {
+    cx.simulate_resize(size(px(width), px(height)));
+    cx.run_until_parked();
+    for _ in 0..8 {
+        if cx.update(gpui::Window::simulate_next_frame) == 0 {
+            break;
+        }
+        cx.run_until_parked();
+    }
+}
+
 fn change(cx: &mut VisualTestContext, f: impl FnOnce(&mut Settings) + 'static) {
     cx.update(|_, cx| SettingsStore::global(cx).update(cx, |s, cx| s.update(f, cx)));
     settle(cx);
@@ -778,4 +789,114 @@ fn fields_and_selection_buttons_move_between_bars(cx: &mut TestAppContext) {
     });
     assert!(over(cx, "arranged-toolbar", "path-bar"));
     assert!(over(cx, "pane-row", "filter-box"));
+}
+
+/// A custom width is a preferred width. The two fields give up the same share of their width.
+#[gpui::test]
+fn arranged_fields_shrink_proportionally(cx: &mut TestAppContext) {
+    let (_, _, cx) = open(cx);
+    change(cx, |s| {
+        s.bar_rows = ["|", "address", "search"].map(str::to_owned).to_vec();
+    });
+    resize(cx, 2050., 900.);
+    edit(cx);
+    let initial_address = bounds(cx, "layout-piece-address").size.width;
+    let pair_width = initial_address + bounds(cx, "layout-piece-search").size.width;
+    let grip = bounds(cx, "layout-address-resize").center();
+    let narrower = grip - point(px(80.), px(0.));
+    cx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        grip - point(px(8.), px(0.)),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    settle(cx);
+    cx.simulate_mouse_move(narrower, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(narrower, MouseButton::Left, Modifiers::none());
+    settle(cx);
+    click(cx, "layout-done");
+    let saved = current(cx);
+    let address = f32::from(saved.address_width.expect("saved address width"));
+    let search = f32::from(saved.paired_search_width.expect("saved search width"));
+    assert!(crate::theme::scaled_px(address) < initial_address);
+    let combined = crate::theme::scaled_px(address + search);
+    assert!(
+        (combined - pair_width).abs() <= px(6.),
+        "saved {address} + {search} = {combined:?}, expected {pair_width:?}"
+    );
+
+    change(cx, |s| {
+        s.address_width = Some(1200);
+        s.paired_search_width = Some(400);
+    });
+    let field_widths = |cx: &mut VisualTestContext| {
+        (
+            bounds(cx, "path-bar").size.width,
+            bounds(cx, "filter-box").size.width,
+        )
+    };
+    resize(cx, 2300., 900.);
+    let (wide_address, wide_search) = field_widths(cx);
+    assert_eq!(wide_address, crate::theme::scaled_px(1200.));
+    assert!(wide_search >= crate::theme::scaled_px(400.));
+    for width in [1600., 1450.] {
+        resize(cx, width, 650.);
+        let (address, search) = field_widths(cx);
+        assert!(address < wide_address && search < wide_search);
+        assert!(
+            (address - search * 3.).abs() < px(3.),
+            "at window width {width}, address {address:?}, search {search:?}"
+        );
+    }
+    assert_eq!(current(cx).address_width, Some(1200));
+    assert_eq!(current(cx).paired_search_width, Some(400));
+}
+
+#[gpui::test]
+fn compact_arranged_search_opens_the_input_and_filters(cx: &mut TestAppContext) {
+    use arke_core::index_query::Facet;
+
+    use crate::explorer::scope::Scope;
+
+    let (_, view, cx) = open(cx);
+    change(cx, |s| {
+        s.bar_rows = ["|", "address", "search"].map(str::to_owned).to_vec();
+        s.address_width = Some(2400);
+        s.search_default = Scope::Here;
+    });
+    resize(cx, 720., 480.);
+    let trigger = bounds(cx, "compact-search");
+    assert!(!drawn(cx, "filter-box"));
+    click(cx, "compact-search");
+    let input = bounds(cx, "filter-box");
+    assert!(input.size.width > trigger.size.width);
+    assert!(input.top() >= trigger.bottom());
+    let (panel, type_button) = view.update(cx, |v, _| v.panel_geometry_for_test(Facet::Type));
+    let panel = panel.expect("search scope and filters are drawn");
+    assert!(panel.top() >= input.bottom());
+    assert_eq!(panel.left(), input.left());
+
+    cx.simulate_keystrokes("alt-down right");
+    settle(cx);
+    assert_eq!(view.update(cx, |v, _| v.scope()), Scope::Subfolders);
+    cx.simulate_keystrokes("left");
+    settle(cx);
+    assert_eq!(view.update(cx, |v, _| v.scope()), Scope::Here);
+    cx.simulate_click(
+        type_button.expect("type filter").center(),
+        Modifiers::none(),
+    );
+    settle(cx);
+    click(cx, "filter-type-1");
+    assert!(view.update(cx, |v, _| v.facet_value(Facet::Type).is_some()));
+    cx.simulate_keystrokes("escape escape");
+    settle(cx);
+    cx.simulate_input("f1");
+    settle(cx);
+    assert_eq!(view.update(cx, |v, _| view_names(v)), ["f1.txt"]);
+
+    resize(cx, 2600., 650.);
+    assert!(!drawn(cx, "compact-search"));
+    assert!(over(cx, "pane-row", "filter-box"));
+    assert_eq!(view.update(cx, |v, _| view_names(v)), ["f1.txt"]);
 }

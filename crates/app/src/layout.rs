@@ -739,6 +739,7 @@ pub(crate) struct Saved {
     sections: Vec<SidebarSection>,
     rows: Vec<String>,
     address_width: Option<u16>,
+    paired_search_width: Option<u16>,
 }
 
 impl Saved {
@@ -753,6 +754,7 @@ impl Saved {
             Area::PaneBar => {
                 s.bar_rows.clone_from(&self.rows);
                 s.address_width = self.address_width;
+                s.paired_search_width = self.paired_search_width;
                 s.pane_bar_order.clone_from(&self.order);
                 s.pane_bar_hidden.clone_from(&self.hidden);
             }
@@ -777,6 +779,7 @@ pub(crate) fn reset(s: &mut Settings, area: Area) -> Saved {
         sections: Vec::new(),
         rows: Vec::new(),
         address_width: None,
+        paired_search_width: None,
     }
     .restore(s);
     saved
@@ -793,6 +796,11 @@ fn save(s: &Settings, area: Area) -> Saved {
         },
         address_width: if area == Area::PaneBar {
             s.address_width
+        } else {
+            None
+        },
+        paired_search_width: if area == Area::PaneBar {
+            s.paired_search_width
         } else {
             None
         },
@@ -971,6 +979,7 @@ impl BarRows {
 pub(crate) struct Bar {
     pub(crate) rows: Option<BarRows>,
     pub(crate) address_width: Option<u16>,
+    pub(crate) paired_search_width: Option<u16>,
     pub(crate) toolbar_hidden: bool,
     /// The actions in their order.
     pub(crate) actions: Vec<Item>,
@@ -992,6 +1001,7 @@ impl Bar {
         Self {
             rows: (!s.bar_rows.is_empty() || s.address_width.is_some()).then(|| BarRows::of(s)),
             address_width: s.address_width,
+            paired_search_width: s.paired_search_width,
             toolbar_hidden: s.toolbar_hidden,
             actions: order(Region::PaneActions, s),
             tools: order(Region::PaneTools, s),

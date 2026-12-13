@@ -955,6 +955,8 @@ pub(crate) struct Settings {
     pub(crate) toolbar_hidden: bool,
     /// Preferred address field width in unscaled pixels; automatic until resized.
     pub(crate) address_width: Option<u16>,
+    /// Preferred search field width after resizing the address field on the same row.
+    pub(crate) paired_search_width: Option<u16>,
     /// The pane bar's buttons taken off it (`layout.rs` keys): their keys, menus and commands
     /// still work.
     pub(crate) pane_bar_hidden: Vec<String>,
@@ -1261,6 +1263,7 @@ impl Default for Settings {
             bar_rows: Vec::new(),
             toolbar_hidden: false,
             address_width: None,
+            paired_search_width: None,
             pane_bar_hidden: Vec::new(),
             nav_hidden: Vec::new(),
             nav_sidebar_top: Vec::new(),

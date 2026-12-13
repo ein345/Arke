@@ -33,9 +33,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, FocusHandle, Focusable as _, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, div, prelude::*,
-    px,
+    Anchor, AnyElement, Bounds, ClickEvent, Context, FocusHandle, Focusable as _, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, anchored, canvas,
+    deferred, div, point, prelude::*, px,
 };
 use rust_i18n::t;
 
@@ -289,7 +289,8 @@ fn measure(cell: &Rc<Cell<Bounds<Pixels>>>) -> AnyElement {
     canvas(
         move |b, window, _| {
             if cell.replace(b) != b {
-                window.refresh();
+                // Updating during prepaint doesn't invalidate the frame.
+                window.on_next_frame(|window, _| window.refresh());
             }
         },
         |_, (), _, _| {},
@@ -603,6 +604,86 @@ impl Explorer {
             .into_any_element()
     }
 
+    /// The arranged slot keeps its width while a compact search opens over the file list.
+    fn render_arranged_search(
+        &mut self,
+        shares_width: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let state = self.search_box_state(window, cx);
+        let slot = self.top_row.arranged_search.get();
+        let width = slot.size.width.max(theme::h_ctl());
+        let preferred = self
+            .display
+            .bar
+            .paired_search_width
+            .map_or_else(search_rest_min, |w| theme::scaled_px(f32::from(w)))
+            .clamp(theme::h_ctl(), search_rest_max());
+        let mut field = div()
+            .relative()
+            .flex_1()
+            // A nonzero basis lets the address and search fields share the same flex shrink
+            // factor, in proportion to their preferred widths.
+            .when(shares_width, |d| d.flex_basis(preferred))
+            .min_w(theme::h_ctl())
+            .max_w(search_rest_max())
+            .child(measure(&self.top_row.arranged_search));
+        if width >= theme::scaled_px(176.) {
+            self.sync_search_placeholder(width, window, cx);
+            return field
+                .child(self.render_search(state, width, window, cx))
+                .into_any_element();
+        }
+
+        let active = self.search_held();
+        let (fill, line) = crate::components::search_field(false, active);
+        let label = t!("filter.placeholder");
+        field = field.child(
+            crate::components::IconButton::new("compact-search", Icon::Search, label.clone())
+                .expanded(state == SearchBox::Typing)
+                .into_div()
+                .w_full()
+                .h(theme::h_ctl())
+                .rounded(theme::r_8())
+                .border_1()
+                .border_color(line)
+                .bg(fill)
+                .aria_keyshortcuts("Ctrl+F")
+                .tooltip_below(if self.query.is_empty() {
+                    label.into_owned()
+                } else {
+                    self.query.clone()
+                })
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.enter_search_box(false, window, cx);
+                })),
+        );
+        if state == SearchBox::Typing {
+            let width =
+                theme::search_panel_w().min(window.viewport_size().width - theme::s_8() * 2.);
+            self.sync_search_placeholder(width, window, cx);
+            field = field.child(
+                deferred(
+                    anchored()
+                        .anchor(Anchor::TopRight)
+                        .position(point(slot.right(), slot.bottom() + theme::s_4()))
+                        .snap_to_window_with_margin(theme::s_8())
+                        .child(
+                            div()
+                                .occlude()
+                                .rounded(theme::r_8())
+                                .shadow(theme::elev_3())
+                                .child(self.render_search(state, width, window, cx)),
+                        ),
+                )
+                .with_priority(1),
+            );
+        }
+        field.into_any_element()
+    }
+
     /// Empty title bar between controls: drags the window and maximizes on double click
     /// (`chrome::ChromeExt::caption_area`); right click opens the window menu.
     ///
@@ -845,6 +926,8 @@ impl Explorer {
         if !upper && self.selection.is_empty() {
             row = row.children(self.render_compare_chip(cx));
         }
+        let shares_address_width =
+            self.display.bar.address_width.is_some() && items.contains(&Item::Address);
         for item in items {
             let el = match item {
                 Item::Up => super::ghost_button(
@@ -875,25 +958,7 @@ impl Explorer {
                         .child(path)
                         .into_any_element()
                 }
-                Item::Search => {
-                    let state = self.search_box_state(window, cx);
-                    let width = self
-                        .top_row
-                        .arranged_search
-                        .get()
-                        .size
-                        .width
-                        .max(theme::h_ctl());
-                    self.sync_search_placeholder(width, window, cx);
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_w(theme::h_ctl())
-                        .max_w(search_rest_max())
-                        .child(measure(&self.top_row.arranged_search))
-                        .child(self.render_search(state, width, window, cx))
-                        .into_any_element()
-                }
+                Item::Search => self.render_arranged_search(shares_address_width, window, cx),
                 Item::Operations => {
                     if let Some(el) = self.render_op_center(true, window, cx) {
                         el
