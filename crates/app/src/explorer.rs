@@ -96,7 +96,9 @@ pub(crate) use dnd::{
 pub(crate) use dnd::{ListDragStart, decide_for_test, drop_for_test, drop_hover_for_test};
 pub(crate) use icons::IconSize;
 pub(crate) use layout::{SharedPreview, shared_preview};
-pub(crate) use menu::{MenuSpacing, app_name, open_in_file_manager_label, open_with_list, pin_is_submenu};
+pub(crate) use menu::{
+    MenuSpacing, app_name, open_in_file_manager_label, open_with_list, pin_is_submenu,
+};
 // The keys of a menu, which the window's own menus (`workspace/sidebar/menu.rs`) answer too.
 pub(crate) use menu::{
     MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight, MenuUp,
@@ -1156,9 +1158,7 @@ impl DisplayPrefs {
             hidden_rules: arke_core::entry::hidden_rules_version(),
             density: settings.density,
             preview_pane: settings.preview_pane,
-            search_in_path: top_bar::tabs_in_title_bar_of(settings)
-                && settings.bar_rows.is_empty()
-                && settings.address_width.is_none(),
+            search_in_path: top_bar::search_in_path_of(settings),
             bar: crate::layout::Bar::of(settings),
         }
     }
@@ -1489,9 +1489,7 @@ impl Explorer {
             self.preview_cue.fire();
         }
         self.display.preview_pane = settings.preview_pane;
-        self.display.search_in_path = top_bar::tabs_in_title_bar_of(&settings)
-            && settings.bar_rows.is_empty()
-            && settings.address_width.is_none();
+        self.display.search_in_path = top_bar::search_in_path_of(&settings);
         let bar = crate::layout::Bar::of(&settings);
         if self.display.bar != bar {
             self.display.bar = bar;

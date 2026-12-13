@@ -182,6 +182,16 @@ fn line_before(items: &[SidebarRow], ix: usize) -> bool {
         .is_some_and(|((_, a), (_, b))| menu_group(a) != menu_group(b))
 }
 
+fn menu_check(action: &SidebarAction) -> Option<gpui::Toggled> {
+    match action {
+        SidebarAction::ToggleFollow(on)
+        | SidebarAction::Layout(super::super::arrange::LayoutAction::Toolbar(on)) => {
+            Some(crate::a11y::toggled(*on))
+        }
+        _ => None,
+    }
+}
+
 /// Rows of one group stay together and a line parts the groups, as in the file list's menu: a
 /// menu is built in this order, so the lines fall where the kind of action changes.
 const fn menu_group(action: &SidebarAction) -> u8 {
@@ -795,15 +805,15 @@ impl Workspace {
             .iter()
             .enumerate()
             .map(|(ix, (label, action))| {
-                let checked = matches!(action, SidebarAction::ToggleFollow(true));
                 div()
                     .id(("sidebar-menu-a11y", ix))
                     .a11y_menu_item(
                         label.clone(),
                         self.menu_row_enabled(action),
-                        checked,
+                        false,
                         menu.highlighted == Some(ix),
                     )
+                    .when_some(menu_check(action), |d, state| d.aria_toggled(state))
                     .when_some(
                         self.menu_shortcut(action, cx),
                         gpui::StatefulInteractiveElement::aria_keyshortcuts,
@@ -989,8 +999,6 @@ impl Workspace {
             let detail = menu_detail(&action);
             let shortcut = self.menu_shortcut(&action, cx);
             let enabled = self.menu_row_enabled(&action);
-            // "Expand to open folder" in the menu of the sidebar's empty space has its check.
-            let checked = matches!(action, SidebarAction::ToggleFollow(true));
             // A history folder is drawn as a folder; the other rows get their command's icon.
             let glyph = if folder { None } else { menu_glyph(&action) };
             let mark = div()
@@ -1017,7 +1025,8 @@ impl Workspace {
             rows.push(
                 div()
                     .id(("sidebar-menu-item", ix))
-                    .a11y_menu_item(label.clone(), enabled, checked, false)
+                    .a11y_menu_item(label.clone(), enabled, false, false)
+                    .when_some(menu_check(&action), |d, state| d.aria_toggled(state))
                     .when_some(
                         shortcut.clone(),
                         gpui::StatefulInteractiveElement::aria_keyshortcuts,
@@ -1130,7 +1139,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let items = Self::window_menu_rows(window);
+        let items = Self::window_menu_rows(window, cx);
         self.open_sidebar_menu(position, items, cx);
     }
 
@@ -1142,13 +1151,13 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let mut items = Self::window_menu_rows(window);
+        let mut items = Self::window_menu_rows(window, cx);
         items.push(super::super::arrange::edit_row());
         self.open_sidebar_menu(position, items, cx);
     }
 
     /// The rows of the window menu.
-    fn window_menu_rows(window: &Window) -> Vec<(SharedString, SidebarAction)> {
+    fn window_menu_rows(window: &Window, cx: &App) -> Vec<(SharedString, SidebarAction)> {
         let size = if window.is_maximized() {
             (t!("window.restore"), SidebarAction::WindowRestore)
         } else {
@@ -1160,6 +1169,7 @@ impl Workspace {
                 t!("sidebar.reopen_closed_tab").to_string().into(),
                 SidebarAction::ReopenClosedTab,
             ),
+            super::super::arrange::toolbar_row(cx),
             (
                 t!("window.minimize").to_string().into(),
                 SidebarAction::WindowMinimize,

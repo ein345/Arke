@@ -951,6 +951,8 @@ pub(crate) struct Settings {
     pub(crate) pane_bar_order: Vec<String>,
     /// Ordered control keys, with `|` between the toolbar and pane bar.
     pub(crate) bar_rows: Vec<String>,
+    /// The window's toolbar is hidden, preserving its arranged controls.
+    pub(crate) toolbar_hidden: bool,
     /// Preferred address field width in unscaled pixels; automatic until resized.
     pub(crate) address_width: Option<u16>,
     /// The pane bar's buttons taken off it (`layout.rs` keys): their keys, menus and commands
@@ -1257,6 +1259,7 @@ impl Default for Settings {
             sidebar_order: Vec::new(),
             pane_bar_order: Vec::new(),
             bar_rows: Vec::new(),
+            toolbar_hidden: false,
             address_width: None,
             pane_bar_hidden: Vec::new(),
             nav_hidden: Vec::new(),

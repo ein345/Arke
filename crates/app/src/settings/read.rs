@@ -96,7 +96,7 @@ macro_rules! settings {
 settings! {
     plain:
         pinned favorites quick_access_seen recycle_pinned recent one_tab_per_folder preview_pane
-        tab_width tab_max_width address_width individual_conflicts
+        tab_width tab_max_width address_width toolbar_hidden individual_conflicts
         external_preview external_preview_switch global_search search_skip_build_dirs
         search_history search_network search_network_auto search_network_excluded
         search_skipped_drives search_excluded net_places net_places_removed remote_places

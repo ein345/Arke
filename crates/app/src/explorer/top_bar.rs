@@ -86,9 +86,22 @@ pub(crate) fn tabs_in_title_bar(cx: &gpui::App) -> bool {
 }
 
 /// [`tabs_in_title_bar`] for `settings`.
-pub(crate) fn tabs_in_title_bar_of(settings: &crate::settings::Settings) -> bool {
+fn tabs_in_title_bar_of(settings: &crate::settings::Settings) -> bool {
     settings.tab_layout == crate::settings::TabLayout::Horizontal
-        && settings.tab_strip_place == crate::settings::TabStripPlace::TitleBar
+        && (settings.toolbar_hidden
+            || settings.tab_strip_place == crate::settings::TabStripPlace::TitleBar)
+}
+
+/// Search uses the address field when its own control would be in a hidden toolbar.
+pub(super) fn search_in_path_of(settings: &crate::settings::Settings) -> bool {
+    if settings.toolbar_hidden {
+        return !crate::layout::BarRows::of(settings)
+            .pane
+            .contains(&Item::Search);
+    }
+    tabs_in_title_bar_of(settings)
+        && settings.bar_rows.is_empty()
+        && settings.address_width.is_none()
 }
 
 /// Where the active pane's path box was drawn last, and its pane bar. The pages with a search box
@@ -434,7 +447,15 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut controls: Vec<AnyElement> = Vec::new();
-        if self
+        if self.display.bar.toolbar_hidden && !marks::on() {
+            controls.push(
+                Self::title_drag("title-drag", cx)
+                    .debug_selector(|| "title-drag".to_owned())
+                    .flex_1()
+                    .into_any_element(),
+            );
+            controls.extend(self.hidden_toolbar_ops(window, cx));
+        } else if self
             .display
             .bar
             .rows
@@ -487,7 +508,7 @@ impl Explorer {
                 .into_any_element(),
             );
             controls.extend(
-                self.render_op_center(window, cx)
+                self.render_op_center(true, window, cx)
                     .map(IntoElement::into_any_element),
             );
         }
@@ -529,12 +550,30 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let ops = self.render_op_center(window, cx);
+        let ops = if self.display.bar.toolbar_hidden {
+            self.hidden_toolbar_ops(window, cx)
+        } else {
+            self.render_op_center(true, window, cx)
+        };
         if !cx.has_global::<AdminAlone>() {
             return ops;
         }
         let both = div().flex().flex_none().items_center().gap(theme::s_2());
         Some(both.children(ops).child(admin_mark()).into_any_element())
+    }
+
+    /// The operation list can still open from a toast while its toolbar is hidden.
+    fn hidden_toolbar_ops(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self
+            .display
+            .bar
+            .rows
+            .as_ref()
+            .is_some_and(|rows| rows.pane.contains(&Item::Operations))
+        {
+            return None;
+        }
+        self.render_op_center(false, window, cx)
     }
 
     /// Folder toolbar when the tabs occupy the window title row.
@@ -543,7 +582,7 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        (self.display.bar.rows.is_some() || marks::on())
+        (marks::on() || (!self.display.bar.toolbar_hidden && self.display.bar.rows.is_some()))
             .then(|| self.render_arranged_row(BarPlace::Toolbar, window, cx))
     }
 
@@ -740,6 +779,17 @@ impl Explorer {
             || vec![Item::Search, Item::Operations],
             |rows| rows.row(place).to_vec(),
         );
+        if !upper
+            && self.display.bar.toolbar_hidden
+            && !marks::on()
+            && !items.contains(&Item::Address)
+        {
+            let after_up = items
+                .iter()
+                .position(|item| *item == Item::Up)
+                .map_or(0, |ix| ix + 1);
+            items.insert(after_up, Item::Address);
+        }
         if !upper && theme::sidebar_gone() {
             let mut nav = self.display.bar.nav_drawn(false);
             nav.retain(|i| !self.display.bar.nav.contains(i));
@@ -789,6 +839,9 @@ impl Explorer {
             })
             .when(upper && !tabs_in_title_bar(cx), |d| d.flex_1())
             .when(!upper || tabs_in_title_bar(cx), |d| d.flex_none());
+        if !upper {
+            row = row.children(self.measure_pane_bar(cx));
+        }
         if !upper && self.selection.is_empty() {
             row = row.children(self.render_compare_chip(cx));
         }
@@ -804,7 +857,11 @@ impl Explorer {
                 .into_any_element(),
                 Item::Address => {
                     let compact = self.path_bar.slot.get() < path_compact_below();
-                    let path = self.render_path_slot(compact, false, window, cx);
+                    let search = !upper && self.path_shows_search(window, cx);
+                    if !upper {
+                        self.note_path_mode(self.display.search_in_path.then_some(search));
+                    }
+                    let path = self.render_path_slot(compact, search, window, cx);
                     div()
                         .id("arranged-address")
                         .when(upper, |d| Self::root_actions(d.key_context("Explorer"), cx))
@@ -838,7 +895,7 @@ impl Explorer {
                         .into_any_element()
                 }
                 Item::Operations => {
-                    if let Some(el) = self.render_op_center(window, cx) {
+                    if let Some(el) = self.render_op_center(true, window, cx) {
                         el
                     } else {
                         continue;

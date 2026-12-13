@@ -177,9 +177,15 @@ impl Explorer {
     /// Top bar button plus its open list; takes no space when there are no jobs.
     pub(super) fn render_op_center(
         &self,
+        show_button: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let show_button = show_button && self.display.bar.shows(crate::layout::Item::Operations);
+        let open = self.ops_list.is_open();
+        if !show_button && !open && self.ops_list.closing.is_none() {
+            return None;
+        }
         let jobs = OpCenter::jobs(cx);
         if jobs.is_empty() {
             return None;
@@ -225,7 +231,6 @@ impl Explorer {
             .map(|sum| sum / running.len().max(1) as f32);
         // A card asking about permission waits on the user: the button keeps a dot until then.
         let unseen = OpCenter::unseen(cx).or_else(|| OpCenter::asking_admin(cx).then_some(false));
-        let open = self.ops_list.is_open();
         let tip = if running.is_empty() {
             t!("ops.center_title").into_owned()
         } else {
@@ -238,8 +243,10 @@ impl Explorer {
             .rev()
             .filter(|job| job.running())
             .find_map(crate::op_center::Job::speed_text);
-        let ring = busy.then(|| self.ring_frame(overall, cx));
-        let button = button(ring, unseen, open, tip, speed, cx);
+        let button = show_button.then(|| {
+            let ring = busy.then(|| self.ring_frame(overall, cx));
+            button(ring, unseen, open, tip, speed, cx)
+        });
         let viewport = window.viewport_size();
         // A short window: the list ends above the window's edge (and scrolls) rather than being
         // pushed up over its own button. It opens under the button, which is centered in the
@@ -250,7 +257,7 @@ impl Explorer {
             .max(theme::h_ctl() * 2.);
         if !open {
             let Some(ghost) = &self.ops_list.closing else {
-                return Some(button.into_any_element());
+                return button.map(IntoElement::into_any_element);
             };
             let panel = crate::motion::leave(
                 panel(rows, max_h, cx),
@@ -289,7 +296,7 @@ impl Explorer {
     /// The button with its list (open, or fading out) under it, right-aligned and kept inside the
     /// window; `scrim` closes it on a click elsewhere.
     fn op_center_with(
-        button: gpui::Stateful<gpui::Div>,
+        button: Option<gpui::Stateful<gpui::Div>>,
         scrim: Option<gpui::Deferred>,
         panel: AnyElement,
     ) -> AnyElement {
@@ -303,7 +310,7 @@ impl Explorer {
         div()
             .relative()
             .flex_none()
-            .child(button)
+            .children(button)
             .children(scrim)
             .child(
                 div()

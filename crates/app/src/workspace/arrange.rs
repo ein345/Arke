@@ -43,6 +43,8 @@ pub(super) enum LayoutAction {
     Reset(Area),
     /// A button of the navigation group goes there.
     NavTo(Item, NavPlace),
+    /// Toggles the toolbar; its current visibility is the menu's check state.
+    Toolbar(bool),
     /// "Edit layout…".
     Edit,
 }
@@ -63,7 +65,10 @@ impl LayoutAction {
             Self::NavTo(_, NavPlace::SidebarTop) => Icon::Sidebar,
             Self::NavTo(..) => Icon::ArrowRight,
             Self::Edit => Icon::Rename,
-            Self::Move { .. } | Self::Show(_) | Self::Hidden(_) => return None,
+            Self::Toolbar(true) => Icon::Check,
+            Self::Move { .. } | Self::Show(_) | Self::Hidden(_) | Self::Toolbar(false) => {
+                return None;
+            }
         })
     }
 
@@ -73,6 +78,7 @@ impl LayoutAction {
             Self::Move { .. } | Self::Hide(_) => 0,
             Self::NavTo(..) => 1,
             Self::Hidden(_) | Self::Reset(_) => 2,
+            Self::Toolbar(_) => 6,
             Self::Edit => 3,
             Self::Back => 4,
             Self::Show(_) => 5,
@@ -200,6 +206,12 @@ pub(super) fn edit_row() -> SidebarRow {
     row(t!("layout.edit_menu"), LayoutAction::Edit)
 }
 
+/// The toolbar visibility toggle in the title and pane bar menus.
+pub(super) fn toolbar_row(cx: &App) -> SidebarRow {
+    let shown = SettingsStore::try_global(cx).is_none_or(|s| !s.read(cx).settings.toolbar_hidden);
+    row(t!("layout.toolbar"), LayoutAction::Toolbar(shown))
+}
+
 /// The menu of the pane bar (`item`: of one of its buttons, among `shown`; `None`: of the bar
 /// itself, its fixed buttons and the room between them).
 pub(super) fn pane_bar_menu(item: Option<Item>, shown: &[Item], cx: &App) -> Vec<SidebarRow> {
@@ -209,6 +221,9 @@ pub(super) fn pane_bar_menu(item: Option<Item>, shown: &[Item], cx: &App) -> Vec
         _ => {
             let mut rows = item.map_or_else(Vec::new, |item| item_rows(item, shown));
             rows.extend(area_rows(Area::PaneBar, cx));
+            if item.is_none() {
+                rows.push(toolbar_row(cx));
+            }
             rows.push(edit_row());
             rows
         }
@@ -279,6 +294,11 @@ impl Workspace {
             LayoutAction::NavTo(item, place) => {
                 SettingsStore::global(cx).update(cx, |s, cx| {
                     s.update(|st| _ = layout::move_nav(st, item, place, None), cx);
+                });
+            }
+            LayoutAction::Toolbar(shown) => {
+                SettingsStore::global(cx).update(cx, |s, cx| {
+                    s.update(|st| st.toolbar_hidden = shown, cx);
                 });
             }
             LayoutAction::Edit => self.edit_layout(&EditLayout, window, cx),

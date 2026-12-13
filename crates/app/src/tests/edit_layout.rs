@@ -666,6 +666,69 @@ fn the_region_names_stay_apart_and_in_the_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn operations_and_open_can_be_dragged_to_hide_and_restored(cx: &mut TestAppContext) {
+    let (_, view, cx) = open(cx);
+    let _job = cx.update(|_, cx| crate::op_center::OpCenter::begin(cx, "op.copy", None));
+    select_one(cx, &view);
+    assert!(drawn(cx, "op-center") && drawn(cx, "sel-open"));
+    edit(cx);
+    drag(cx, "layout-piece-operations", "layout-tray");
+    drag(cx, "layout-piece-open", "layout-tray");
+    click(cx, "layout-done");
+    assert!(!drawn(cx, "op-center") && !drawn(cx, "sel-open"));
+    let s = current(cx);
+    assert_eq!(s.pane_bar_hidden, ["operations", "open"]);
+    let saved = serde_json::to_string(&s).unwrap();
+    let restored: Settings = serde_json::from_str(&saved).unwrap();
+    assert_eq!(restored.pane_bar_hidden, s.pane_bar_hidden);
+
+    edit(cx);
+    click(cx, "layout-piece-operations");
+    click(cx, "layout-piece-open");
+    click(cx, "layout-done");
+    assert!(current(cx).pane_bar_hidden.is_empty());
+    assert!(drawn(cx, "op-center") && drawn(cx, "sel-open"));
+}
+
+#[gpui::test]
+fn hiding_toolbar_from_title_menu_raises_the_pane_bar(cx: &mut TestAppContext) {
+    let (_, _, cx) = open(cx);
+    change(cx, |s| {
+        s.tab_layout = TabLayout::Horizontal;
+        s.tab_strip_place = TabStripPlace::OwnRow;
+    });
+    let pane_top = bounds(cx, "pane-row").top();
+    let label = t!("layout.toolbar");
+    screen::connect(cx);
+    side_menus::right_click(cx, "caption-lead");
+    assert_eq!(
+        screen::Screen::read(cx).named(&label).toggled(),
+        Some("True")
+    );
+    side_menus::pick(cx, &label);
+    settle(cx);
+    assert!(current(cx).toolbar_hidden);
+    assert!(!drawn(cx, "filter-box"));
+    assert!(bounds(cx, "pane-row").top() < pane_top);
+    assert!(drawn(cx, "path-bar"), "navigation still works");
+    assert_eq!(current(cx).tab_strip_place, TabStripPlace::OwnRow);
+    let saved = serde_json::to_string(&current(cx)).unwrap();
+    let restored: Settings = serde_json::from_str(&saved).unwrap();
+    assert!(restored.toolbar_hidden);
+
+    side_menus::right_click(cx, "title-drag");
+    assert_eq!(
+        screen::Screen::read(cx).named(&label).toggled(),
+        Some("False")
+    );
+    side_menus::pick(cx, &label);
+    settle(cx);
+    assert!(!current(cx).toolbar_hidden);
+    assert!(drawn(cx, "filter-box"));
+    assert_eq!(bounds(cx, "pane-row").top(), pane_top);
+}
+
+#[gpui::test]
 fn fields_and_selection_buttons_move_between_bars(cx: &mut TestAppContext) {
     let (_, view, cx) = open(cx);
     assert!(over(cx, "pane-row", "sel-copy-path"));

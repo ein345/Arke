@@ -153,7 +153,7 @@ impl Area {
     const fn regions(self) -> &'static [Region] {
         match self {
             Self::Nav => &[Region::Nav],
-            Self::PaneBar => &[Region::PaneActions, Region::PaneTools],
+            Self::PaneBar => &[Region::Fields, Region::PaneActions, Region::PaneTools],
             Self::Sidebar => &[Region::Sidebar],
         }
     }
@@ -294,13 +294,7 @@ impl Item {
     pub(crate) const fn hideable(self) -> bool {
         !matches!(
             self,
-            Self::Back
-                | Self::Forward
-                | Self::Tabs
-                | Self::Up
-                | Self::Address
-                | Self::Search
-                | Self::Operations
+            Self::Back | Self::Forward | Self::Tabs | Self::Up | Self::Address | Self::Search
         )
     }
 
@@ -494,9 +488,9 @@ fn store(s: &mut Settings, region: Region, order: &[Item]) {
 /// Whether `item` was taken off.
 pub(crate) fn is_hidden(item: Item, s: &Settings) -> bool {
     match item.region() {
-        Region::Fields => false,
+        Region::Fields if !item.hideable() => false,
         Region::Nav => s.nav_hidden.iter().any(|k| k == item.key()),
-        Region::PaneActions | Region::PaneTools => {
+        Region::Fields | Region::PaneActions | Region::PaneTools => {
             s.pane_bar_hidden.iter().any(|k| k == item.key())
         }
         Region::Sidebar => item.section().is_some_and(|section| s.is_hidden(section)),
@@ -608,9 +602,8 @@ pub(crate) fn set_hidden(s: &mut Settings, item: Item, hidden: bool) {
         return;
     }
     let list = match item.region() {
-        Region::Fields => return,
         Region::Nav => &mut s.nav_hidden,
-        Region::PaneActions | Region::PaneTools => &mut s.pane_bar_hidden,
+        Region::Fields | Region::PaneActions | Region::PaneTools => &mut s.pane_bar_hidden,
         Region::Sidebar => {
             if let Some(section) = item.section() {
                 s.set_hidden(section, hidden);
@@ -832,6 +825,7 @@ fn save(s: &Settings, area: Area) -> Saved {
 pub(crate) struct Snapshot {
     areas: [Saved; 3],
     strip: TabStripPlace,
+    toolbar_hidden: bool,
 }
 
 impl Snapshot {
@@ -840,6 +834,7 @@ impl Snapshot {
         Self {
             areas: [Area::Nav, Area::PaneBar, Area::Sidebar].map(|area| save(s, area)),
             strip: s.tab_strip_place,
+            toolbar_hidden: s.toolbar_hidden,
         }
     }
 
@@ -849,6 +844,7 @@ impl Snapshot {
             saved.restore(s);
         }
         s.tab_strip_place = self.strip;
+        s.toolbar_hidden = self.toolbar_hidden;
     }
 }
 
@@ -975,6 +971,7 @@ impl BarRows {
 pub(crate) struct Bar {
     pub(crate) rows: Option<BarRows>,
     pub(crate) address_width: Option<u16>,
+    pub(crate) toolbar_hidden: bool,
     /// The actions in their order.
     pub(crate) actions: Vec<Item>,
     /// The view tools in their order.
@@ -995,6 +992,7 @@ impl Bar {
         Self {
             rows: (!s.bar_rows.is_empty() || s.address_width.is_some()).then(|| BarRows::of(s)),
             address_width: s.address_width,
+            toolbar_hidden: s.toolbar_hidden,
             actions: order(Region::PaneActions, s),
             tools: order(Region::PaneTools, s),
             hidden: Item::ALL
