@@ -1,14 +1,10 @@
-//! Office Open XML previews (`.docx`, `.xlsx`, `.pptx`) for the preview pane and Quick Look.
+//! Office previews (`.docx`, `.xls`, `.xlsx`, `.pptx`) for the preview pane and Quick Look.
 //!
-//! Parsing is Arke's own (`arke_core::office`, zip + XML) and runs on the preview thread; Office,
-//! COM and shell preview handlers are never involved, so no third-party code runs in Arke's
-//! process. Documents show their text with basic structure, workbooks one sheet as a grid (Quick
+//! Parsing runs on the preview thread using `arke_core::office`.
+//! Documents show their text with basic structure, workbooks one sheet as a grid (Quick
 //! Look has sheet tabs; other sheets load on demand), presentations their slides as text cards:
 //! scrolled through in the pane (the embedded thumbnail standing in for the first), turned with
 //! the PDF page keys in Quick Look. Arke has no slide renderer; the thumbnail is the only picture.
-//!
-//! The old binary formats (`.doc`, `.xls`, `.ppt`) are deliberately not parsed: OLE binary
-//! formats are large to support for little gain, so they keep the kind icon like other files.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -116,12 +112,27 @@ fn column_widths(book: &Workbook) -> Vec<f32> {
         .collect()
 }
 
+pub(super) enum OfficeReader {
+    OpenXml(OfficeKind),
+    Xls,
+}
+
+impl OfficeReader {
+    pub(super) fn for_entry(entry: &Entry) -> Option<Self> {
+        if entry.extension() == "xls" {
+            Some(Self::Xls)
+        } else {
+            office::office_kind(&entry.name).map(Self::OpenXml)
+        }
+    }
+}
+
 /// Reads an Office file on a background thread (`sheet` picks a workbook's sheet).
 pub(super) fn load_office(
     fs: &dyn Fs,
     path: &Path,
     size: u64,
-    kind: OfficeKind,
+    kind: OfficeReader,
     sheet: usize,
 ) -> PreviewData {
     if size > office::MAX_FILE {
@@ -131,17 +142,24 @@ pub(super) fn load_office(
         return PreviewData::Nothing;
     };
     let read = match kind {
-        OfficeKind::Document => office::read_document(reader).map(PreviewData::Document),
-        OfficeKind::Workbook => office::read_workbook(reader, sheet).map(PreviewData::Workbook),
-        OfficeKind::Presentation => office::read_presentation(reader).map(|mut deck| {
-            // A thumbnail that doesn't decode (some tools write WMF) just isn't shown.
-            let thumb = deck
-                .thumbnail
-                .take()
-                .and_then(|bytes| arke_core::thumbs::decode_photo(&bytes, IMAGE_SIDE).ok())
-                .and_then(|photo| crate::media::to_render_image(photo.image));
-            PreviewData::Slides { deck, thumb }
-        }),
+        OfficeReader::Xls => office::read_xls(reader, sheet).map(PreviewData::Workbook),
+        OfficeReader::OpenXml(OfficeKind::Document) => {
+            office::read_document(reader).map(PreviewData::Document)
+        }
+        OfficeReader::OpenXml(OfficeKind::Workbook) => {
+            office::read_workbook(reader, sheet).map(PreviewData::Workbook)
+        }
+        OfficeReader::OpenXml(OfficeKind::Presentation) => {
+            office::read_presentation(reader).map(|mut deck| {
+                // A thumbnail that doesn't decode (some tools write WMF) just isn't shown.
+                let thumb = deck
+                    .thumbnail
+                    .take()
+                    .and_then(|bytes| arke_core::thumbs::decode_photo(&bytes, IMAGE_SIDE).ok())
+                    .and_then(|photo| crate::media::to_render_image(photo.image));
+                PreviewData::Slides { deck, thumb }
+            })
+        }
     };
     read.unwrap_or_else(|e| {
         log::info!("office preview of {} failed: {e}", path.display());
@@ -159,7 +177,7 @@ pub(super) fn load_office(
 /// Documents, workbooks and presentations (their slide list) get a page-shaped frame in the
 /// pane, like PDFs.
 pub(super) fn page_shaped(entry: &Entry) -> bool {
-    office::office_kind(&entry.name).is_some()
+    OfficeReader::for_entry(entry).is_some()
 }
 
 /// Extra detail rows: sheet and slide counts.
@@ -220,12 +238,15 @@ impl PreviewPane {
         if view.pending.unwrap_or(view.book.index) == index {
             return;
         }
+        let Some(reader) = OfficeReader::for_entry(&preview.entry) else {
+            return;
+        };
         view.pending = Some(index);
         let (path, size) = (preview.path.clone(), preview.entry.size);
         let fs = Arc::clone(&self.services.fs);
         let tx = self.events_tx.clone();
         spawn_thread("preview-sheet", move || {
-            let data = load_office(fs.as_ref(), &path, size, OfficeKind::Workbook, index);
+            let data = load_office(fs.as_ref(), &path, size, reader, index);
             let _ = tx.send(AppEvent::Preview { generation, data });
         });
         cx.notify();

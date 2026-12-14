@@ -1,11 +1,14 @@
-//! Office Open XML previews: the text of `.docx` documents, the cells of `.xlsx` sheets and the
-//! slides of `.pptx` presentations, read straight from the package (a zip of XML parts).
+//! Office previews: the text of `.docx` documents, the cells of `.xls` and `.xlsx` sheets and
+//! the slides of `.pptx` presentations.
 //!
 //! Only what a preview needs is read, and every part is decompressed up to a cap, so a zip bomb
 //! or a huge part ends in a truncated preview instead of unbounded memory or time. XML is read
-//! with a streaming parser that never expands DTD entities. The old binary formats (`.doc`,
-//! `.xls`, `.ppt`) aren't read at all. A password-protected OOXML file is an OLE compound file
-//! wrapping the encrypted package, reported as [`OfficeError::Protected`].
+//! with a streaming parser that never expands DTD entities. Binary Excel workbooks are read
+//! separately, with a cap on the total worksheet cells. A password-protected OOXML file is an
+//! OLE compound file wrapping the encrypted package, reported as [`OfficeError::Protected`].
+
+mod xls;
+pub use xls::read_xls;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -76,14 +79,14 @@ pub fn office_kind(name: &str) -> Option<OfficeKind> {
 /// Why an Office file can't be previewed.
 #[derive(Debug, thiserror::Error)]
 pub enum OfficeError {
-    /// Larger than [`MAX_FILE`].
+    /// The file or its decoded workbook exceeds the preview limits.
     #[error("the file is too large to preview")]
     TooLarge,
     /// An encrypted package (an OLE compound file instead of a zip).
     #[error("the document is password-protected")]
     Protected,
-    /// Not a zip, a required part is missing, or its XML is broken.
-    #[error("not a readable Office Open XML package")]
+    /// The document is missing required data or cannot be decoded.
+    #[error("not a readable Office document")]
     Malformed,
     /// Reading the file failed.
     #[error("can't read the file: {0}")]
@@ -1885,13 +1888,16 @@ fn flush_line<T>(line: &mut String, found: &mut dyn FnMut(&str) -> Option<T>) ->
 
 // ───────────────────────── Test fixtures ─────────────────────────
 
-/// Builds small Office packages for tests (no binary fixtures in the repository).
+/// Small sample workbooks and Open XML package builders for tests.
 #[cfg(any(test, feature = "test-support"))]
 #[expect(
     clippy::expect_used,
     reason = "test fixtures: a broken fixture should stop the test"
 )]
 pub mod fixtures {
+    /// Synthetic BIFF8 workbook with visible, hidden and empty sheets and cells outside the grid.
+    pub const XLS: &[u8] = include_bytes!("office/testdata/legacy.xls");
+
     use std::fmt::Write as _;
     use std::io::{Cursor, Write as _};
 
@@ -2098,7 +2104,7 @@ mod tests {
         assert_eq!(office_kind("Report.DOCX"), Some(OfficeKind::Document));
         assert_eq!(office_kind("a.xlsm"), Some(OfficeKind::Workbook));
         assert_eq!(office_kind("deck.ppsx"), Some(OfficeKind::Presentation));
-        // The binary formats are deliberately not parsed.
+        // These are not Open XML packages.
         assert_eq!(office_kind("old.doc"), None);
         assert_eq!(office_kind("old.xls"), None);
         assert_eq!(office_kind("old.ppt"), None);

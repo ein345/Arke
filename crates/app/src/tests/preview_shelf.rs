@@ -715,6 +715,7 @@ fn quick_look_previews_office_files(cx: &mut TestAppContext) {
         ("c.docx", doc),
         ("d.docx", locked),
         ("e.doc", b"old".to_vec()),
+        ("f.XLS", fixtures::XLS.to_vec()),
     ];
     fs.insert_dir(
         r"C:\o",
@@ -783,6 +784,14 @@ fn quick_look_previews_office_files(cx: &mut TestAppContext) {
                 .map(|p| (p.entry.name.as_ref(), &p.body)),
             Some(("e.doc", PreviewBody::Nothing))
         )
+    });
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "binary workbook", |v, cx| {
+        sheet(v, cx) == Some((0, arke_core::office::SHEET_ROWS as usize))
+    });
+    preview.update(cx, |p, cx| p.select_sheet(1, cx));
+    wait_until_app(cx, &view, "second binary sheet", |v, cx| {
+        sheet(v, cx) == Some((1, 3))
     });
 }
 

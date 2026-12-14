@@ -15,7 +15,7 @@ use gpui::{Context, Pixels, point, px};
 use rust_i18n::t;
 
 use super::super::{AppEvent, spawn_thread};
-use super::office::{SlidesView, WorkbookView, load_office};
+use super::office::{OfficeReader, SlidesView, WorkbookView, load_office};
 use super::pane::PreviewPane;
 use super::text::{Reader, TextDoc, TextHead, TextSource, TextUpdate};
 use super::{
@@ -511,7 +511,7 @@ pub(super) fn load(
         return super::FolderListing::read(fs, path, show_hidden, sort)
             .map_or(PreviewData::Nothing, PreviewData::Folder);
     }
-    if let Some(office) = arke_core::office::office_kind(&entry.name) {
+    if let Some(office) = OfficeReader::for_entry(entry) {
         return load_office(fs, path, size, office, 0);
     }
     if let Some(archive) = archive_kind(&entry.name) {
