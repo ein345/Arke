@@ -19,6 +19,9 @@ use gpui::{BoxShadow, FontWeight, Hsla, Pixels, Rgba, point, px};
 
 use crate::assets::Icon;
 
+mod area;
+pub use area::Area;
+
 // --- Type ---
 
 /// The UI font Windows 11 uses, the default until [`set_system_fonts`] says otherwise.
@@ -71,7 +74,7 @@ static FONT: parking_lot::RwLock<Option<gpui::SharedString>> = parking_lot::RwLo
 
 /// UI font.
 pub(crate) fn ui_font() -> gpui::SharedString {
-    FONT.read().clone().unwrap_or_else(default_ui_font)
+    area::font().unwrap_or_else(|| FONT.read().clone().unwrap_or_else(default_ui_font))
 }
 
 /// Sets the UI font (empty string means default). Returns whether it changed.
@@ -170,7 +173,7 @@ pub fn set_scale(pct: u32) -> bool {
 
 /// The interface scale, in percent.
 pub fn scale_pct() -> u32 {
-    SCALE_PCT.load(Ordering::Relaxed)
+    Area::current().scale_pct()
 }
 
 /// A size in logical pixels at 100%, multiplied by the interface scale.
@@ -285,14 +288,16 @@ pub fn sidebar_base() -> f32 {
 /// Full sidebar width, including the left margin.
 pub fn sidebar_full_width() -> Pixels {
     let bits = SIDEBAR_BASE.load(Ordering::Relaxed);
-    scaled_px(if bits == 0 {
+    Area::Sidebar.scaled_px(if bits == 0 {
         SIDEBAR_W_BASE
     } else {
         f32::from_bits(bits)
     })
 }
-// Width of the collapsed sidebar: a column of icons (#91).
-scaled!(rail_w, 52.);
+/// Width of the collapsed sidebar: a column of icons (#91).
+pub fn rail_w() -> Pixels {
+    Area::Sidebar.scaled_px(52.)
+}
 
 // --- Gaps around the paper (#429) ---
 

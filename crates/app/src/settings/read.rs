@@ -102,6 +102,7 @@ settings! {
         search_skipped_drives search_excluded net_places net_places_removed remote_places
         insecure_http place_names favorite_names sidebar_collapsed sidebar_peek sidebar_follow
         layout_tip_seen font background_image background_opacity ui_scale sidebar_width
+        sidebar_style main_style preview_style
         sidebar_split show_hidden show_extensions show_thumbnails network_thumbnails windows_icons
         sort_descending default_icon_size remember_folder_views keep_running open_folders_in_arke
         win_e_opens_arke single_window swipe_nav fast_recycle fast_copy confirm_recycle

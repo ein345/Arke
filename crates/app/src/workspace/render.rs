@@ -373,7 +373,7 @@ impl Workspace {
             .relative()
             .flex()
             .flex_col()
-            .child(self.sidebar.clone());
+            .child(theme::Area::Sidebar.draw(|| self.sidebar.clone()));
         // Settings and Recycle Bin pages replace the panes; the sidebar stays.
         let content = match self.render_settings_page(window, cx) {
             Some(page) => page,

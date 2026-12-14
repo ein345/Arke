@@ -16,7 +16,8 @@
 //! - A host with nothing to do for [`IDLE`] exits; the next request starts another.
 //!
 //! Transport is one JSON message per line over stdin/stdout; the picture comes back compressed
-//! ([`arke_core::thumb_cache::encode`]) as hex. Only Arke's background loader thread talks to it.
+//! ([`arke_core::thumb_cache::encode`]) as hex. Tortoise overlay extensions run in a separate
+//! instance of the same host, returning only icon resource locations for a batch of paths.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -48,7 +49,7 @@ const SPAWN_COOLDOWN: Duration = Duration::from_secs(60);
 const SPAWN_COOLDOWN: Duration = Duration::from_millis(300);
 
 /// What a request asks the host to make.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 enum Kind {
     /// Windows' thumbnail of a video (or an audio file's cover art).
     #[default]
@@ -57,6 +58,8 @@ enum Kind {
     Pdf,
     /// A video's or audio file's details, from the property system; no picture.
     Details,
+    /// One shell overlay per path, in request order.
+    Overlays(Vec<PathBuf>),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -76,6 +79,8 @@ struct Reply {
     /// What a [`Kind::Details`] request asked for (`None`: nothing known).
     #[serde(default)]
     details: Option<MediaDetails>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    overlays: Vec<Option<(PathBuf, i32)>>,
 }
 
 /// Why no answer came about the file itself.
@@ -105,9 +110,18 @@ pub(crate) fn run() {
             }
         });
     let mut out = std::io::stdout().lock();
+    let handlers = std::cell::LazyCell::new(crate::platform::windows::tortoise::Overlays::load);
     while let Ok(request) = rx.recv_timeout(IDLE) {
+        let mut overlays = Vec::new();
         let (picture, details) = match request.kind {
             Kind::Details => (None, details_of(&request.path)),
+            Kind::Overlays(paths) => {
+                overlays = paths
+                    .iter()
+                    .map(|path| handlers.as_ref().and_then(|h| h.icon_for(path)))
+                    .collect();
+                (None, None)
+            }
             kind => (
                 make(kind, &request.path, request.max_side)
                     .and_then(|t| arke_core::thumb_cache::encode(&t))
@@ -119,6 +133,7 @@ pub(crate) fn run() {
             id: request.id,
             picture,
             details,
+            overlays,
         };
         let Ok(line) = serde_json::to_string(&reply) else {
             continue;
@@ -136,7 +151,7 @@ fn make(kind: Kind, path: &Path, max_side: u32) -> Option<Thumbnail> {
         Kind::Pdf => crate::platform::sys::render_pdf_page(path, 0, (max_side, max_side))
             .ok()
             .map(|r| r.image),
-        Kind::Details => None,
+        Kind::Details | Kind::Overlays(_) => None,
     }
 }
 
@@ -263,6 +278,25 @@ pub(crate) fn media_details(path: &Path) -> Result<Option<MediaDetails>, HostErr
     Ok(reply.and_then(|r| r.details))
 }
 
+/// Shell extensions may stall or crash independently of thumbnail providers. Keep
+/// their own host and back off on repeated failures, including a hung extension.
+pub(crate) fn overlays(paths: Vec<PathBuf>) -> Option<Vec<Option<(PathBuf, i32)>>> {
+    static OVERLAY_STATE: OnceLock<Mutex<State>> = OnceLock::new();
+    let mut state = OVERLAY_STATE.get_or_init(Mutex::default).lock();
+    let reply = exchange(
+        &mut state,
+        Kind::Overlays(paths),
+        Path::new("TortoiseOverlays"),
+        0,
+    )
+    .ok()?;
+    if reply.is_none() {
+        state.blocked_until = Some(Instant::now() + SPAWN_COOLDOWN);
+    }
+    drop(state);
+    reply.map(|r| r.overlays)
+}
+
 /// The picture the host made for one request.
 fn ask(
     state: &mut State,
@@ -305,7 +339,7 @@ fn exchange(
         let id = state.next_id;
         let line = serde_json::to_string(&Request {
             id,
-            kind,
+            kind: kind.clone(),
             path: path.to_path_buf(),
             max_side,
         })
@@ -444,6 +478,16 @@ pub(crate) mod tests {
 
     fn ask_for(name: &str) -> Result<Option<Thumbnail>, HostError> {
         video_thumbnail(&PathBuf::from(format!(r"C:\clips\{name}")), 16)
+    }
+
+    #[test]
+    fn overlays_skip_remote_paths_and_shortcuts_without_shifting_the_batch() {
+        let _serial = SERIAL.lock();
+        let paths = [r"\\server\share\folder", r"C:\shortcut.lnk", "relative.txt"];
+        assert_eq!(
+            overlays(paths.map(PathBuf::from).to_vec()),
+            Some(vec![None; 3])
+        );
     }
 
     fn host_pid() -> Option<u32> {

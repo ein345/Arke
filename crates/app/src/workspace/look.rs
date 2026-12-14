@@ -44,6 +44,13 @@ pub(crate) fn apply_theme(window: &mut Window, cx: &mut App) {
     crate::prefs::apply(&look, cx);
     theme::set_font(&look.font);
     theme::set_scale(look.ui_scale);
+    for (area, style) in [
+        (theme::Area::Sidebar, &look.sidebar_style),
+        (theme::Area::Main, &look.main_style),
+        (theme::Area::Preview, &look.preview_style),
+    ] {
+        area.configure(style.as_ref().map(|s| (s.font.as_str(), s.scale)));
+    }
     theme::set_sidebar_base(look.sidebar_width);
     theme::set_density(look.density);
     theme::set_backdrop(look.background_image.clone().map(|path| {

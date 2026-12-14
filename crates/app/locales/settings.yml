@@ -466,6 +466,50 @@ settings.font:
   ru: "Шрифт"
   fr: "Police"
   ko: "글꼴"
+settings.font_sidebar:
+  en: Sidebar
+  zh-TW: 側邊欄
+  zh-CN: 侧边栏
+  de: Seitenleiste
+  es: Barra lateral
+  pt-BR: Barra lateral
+  ja: サイドバー
+  ru: Боковая панель
+  fr: Barre latérale
+  ko: 사이드바
+settings.font_main:
+  en: Main pane
+  zh-TW: 主窗格
+  zh-CN: 主窗格栏
+  de: Hauptbereich
+  es: Panel principal
+  pt-BR: Painel principal
+  ja: メインペイン
+  ru: Основная панель
+  fr: Volet principal
+  ko: 기본 창
+settings.font_preview:
+  en: Preview pane
+  zh-TW: 預覽欄
+  zh-CN: 预览栏
+  de: Vorschaubereich
+  es: Panel de vista previa
+  pt-BR: Painel de visualização
+  ja: プレビューペイン
+  ru: Область предпросмотра
+  fr: Volet de visualisation
+  ko: 미리 보기 창
+settings.font_other:
+  en: Other (windows, settings, etc.)
+  zh-TW: 其他（視窗、設定等）
+  zh-CN: 其它（窗体、设置等）
+  de: Sonstiges (Fenster, Einstellungen usw.)
+  es: Otros (ventanas, ajustes, etc.)
+  pt-BR: Outros (janelas, configurações etc.)
+  ja: その他（ウィンドウ、設定など）
+  ru: Прочее (окна, настройки и т. д.)
+  fr: Autres (fenêtres, paramètres, etc.)
+  ko: 기타(창, 설정 등)
 settings.font_sample:
   en: "Arke File Explorer Aa 123"
   zh-TW: "Arke 檔案總管 Aa 123"

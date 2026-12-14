@@ -137,6 +137,7 @@ mod update;
 mod update_quiet;
 mod update_route;
 mod update_sig;
+mod vcs_badges;
 mod video_host;
 mod whats_new;
 mod window_place;
@@ -490,6 +491,10 @@ fn app_main(mut args: Args) {
             cx.set_global(explorer::AdminAlone);
         }
         start_type_names(cx);
+        #[cfg(windows)]
+        if bench.is_none() {
+            vcs_badges::init(cx);
+        }
         platform::sys::sync_ui_settings(cx);
         frame_probe::init();
         // Settings load in the background; benchmarks neither read nor write, so test folders don't

@@ -10,7 +10,7 @@ use crate::assets::Icon;
 use crate::page_filter::FilterPage as _;
 use crate::recycle_bin::{RecycleBin, RecycleEvent};
 use crate::settings::SettingsStore;
-use crate::theme;
+use crate::theme::{self, UiFont as _};
 
 pub(super) struct RecyclePage {
     view: Entity<RecycleBin>,
@@ -279,7 +279,15 @@ impl Workspace {
                         .shadow(theme::elev_2())
                         .overflow_hidden()
                         .children(search_row)
-                        .child(div().flex().flex_1().min_h_0().child(page.view.clone())),
+                        .child(theme::Area::Main.draw(|| {
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_h_0()
+                                .ui_font()
+                                .text_size(theme::fs_14())
+                                .child(page.view.clone())
+                        })),
                 )
                 .into_any_element(),
         )

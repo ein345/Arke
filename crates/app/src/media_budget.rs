@@ -276,6 +276,14 @@ impl<K: Clone + Eq + Hash, C: Copy + Eq + Hash, W: Copy + Eq> Pins<K, C, W> {
         }
     }
 
+    /// All folders of the same size in a tree can share a single request per frame.
+    pub(crate) fn want_shared_icon(&mut self, view: C, key: K) {
+        let wishes = self.frame_view(view);
+        if !wishes.side.iter().any(|keys| keys.contains(&key)) {
+            wishes.side.push(vec![key]);
+        }
+    }
+
     /// Ends the frame: each view that asked or drew replaces its wishes, and views of a window
     /// that drew without them are dropped. Whether what is wanted changed.
     pub(crate) fn end_frame(&mut self) -> bool {
@@ -363,6 +371,17 @@ impl<K: Clone + Eq + Hash, C: Copy + Eq + Hash, W: Copy + Eq> Pins<K, C, W> {
     /// Some view wants `key`.
     pub(crate) fn is_pinned(&self, key: &K) -> bool {
         self.pinned.contains(key)
+    }
+
+    /// A shared icon can appear in a view that doesn't otherwise watch the media cache.
+    pub(crate) fn side_views<'a>(&'a self, key: &'a K) -> impl Iterator<Item = C> + 'a {
+        self.views.iter().filter_map(move |(&view, wishes)| {
+            wishes
+                .side
+                .iter()
+                .any(|keys| keys.contains(key))
+                .then_some(view)
+        })
     }
 
     /// Every pinned key.

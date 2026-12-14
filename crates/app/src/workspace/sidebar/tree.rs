@@ -365,6 +365,10 @@ impl Sidebar {
             // F6 lands here when the current folder's own row isn't shown.
             self.keys.note_ancestor(path.components().count(), &key);
         }
+        let glyph = match icon {
+            Some(icon) => crate::assets::tinted(icon, theme::icon(), theme::text_muted()),
+            None => kind_icon(FileKind::Folder, theme::icon()),
+        };
         let row = div()
                 .id(key.clone())
                 .a11y_lazy(gpui::Role::TreeItem, || label.clone())
@@ -403,10 +407,7 @@ impl Sidebar {
                     cue,
                     cx,
                 ))
-                .child(match icon {
-                    Some(icon) => crate::assets::tinted(icon, theme::icon(), theme::text_muted()),
-                    None => kind_icon(FileKind::Folder, theme::icon()),
-                })
+                .child(crate::vcs_badges::folder(glyph, theme::icon(), path, cx))
                 .child(match renaming {
                     Some(input) => crate::place_names::rename_box(input),
                     None => tree_label(label, space).into_any_element(),

@@ -1290,6 +1290,11 @@ impl MediaStore {
     fn handle(&mut self, event: MediaEvent, cx: &mut Context<Self>) {
         match event {
             MediaEvent::Loaded(key, thumb) => {
+                if key.kind == MediaKind::WindowsIcon {
+                    for view in self.pins.side_views(&key) {
+                        App::notify(cx, view);
+                    }
+                }
                 // Tell the queue the result was taken (it's redone only if evicted and requested
                 // again).
                 match key.kind {
@@ -1497,6 +1502,26 @@ impl MediaStore {
     /// Loaded image (`None` if failed or not loaded yet).
     pub(crate) fn get(&self, key: &MediaKey) -> Option<Arc<RenderImage>> {
         self.decoded.image(key).cloned()
+    }
+
+    /// For standalone glyphs, including the sidebar and preview. Share the list's type cache
+    /// and loader without opening the path or observing every thumbnail arriving in the list.
+    pub(crate) fn shared_type_icon(
+        ext: Option<&str>,
+        size: gpui::Pixels,
+        window: &gpui::Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
+        let store = Self::existing(cx)?;
+        let view = window.current_view();
+        let px = icon_source_px(f32::from(size), window.scale_factor());
+        let key = MediaKey::windows_type_icon(ext, px);
+        store.update(cx, |store, cx| {
+            let image = store.get(&key);
+            store.drawing(window.window_handle().window_id(), view, cx);
+            store.pins.want_shared_icon(view, key);
+            image
+        })
     }
 
     /// Like [`Self::get`], but while a thumbnail isn't loaded at this size yet, the same file's

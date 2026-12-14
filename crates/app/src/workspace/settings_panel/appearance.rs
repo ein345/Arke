@@ -15,7 +15,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::rows::{
-    OptionFont, Ui, card, choice, choice_with, expander, row, row_over, set, sub_row, sub_row_with,
+    OptionFont, card, choice, choice_with, expander, row, row_over, set, sub_row, sub_row_with,
     text_button,
 };
 use super::tiles::{
@@ -189,26 +189,6 @@ pub(super) fn background(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEl
     )
 }
 
-pub(super) fn font(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    font_card(p.s, &p.panel.fonts, p.ui)
-}
-
-/// The interface's size; the list's density is a line under it (#230).
-pub(super) fn ui_scale(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    card(
-        Icon::Density,
-        t!("settings.ui_scale"),
-        None,
-        choice(
-            "ui-scale",
-            &theme::SCALES.map(|pct| (pct, Cow::Owned(format!("{pct}%")))),
-            p.s.ui_scale,
-            |st, v: u32| st.ui_scale = v,
-            p.ui,
-        ),
-    )
-}
-
 /// How tightly the list's rows are packed.
 pub(super) fn density_options() -> [(Density, Cow<'static, str>); 3] {
     [
@@ -219,8 +199,10 @@ pub(super) fn density_options() -> [(Density, Cow<'static, str>); 3] {
 }
 
 pub(super) fn density(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    sub_row(
+    card(
+        Icon::Density,
         t!("settings.list_density"),
+        None,
         choice(
             "density",
             &density_options(),
@@ -443,8 +425,16 @@ fn custom_editor(input: &Entity<TextInput>, window: &Window, cx: &App) -> AnyEle
         .into_any_element()
 }
 
-/// Font: every installed font, with the default first.
-fn font_card(s: &Settings, fonts: &std::rc::Rc<Vec<SharedString>>, ui: &Ui) -> AnyElement {
+/// One area per row, with a live sample and independent font and scale controls.
+pub(super) fn font_card(
+    p: &Page<'_>,
+    area: theme::Area,
+    title: &'static str,
+    font_id: &'static str,
+    scale_id: &'static str,
+) -> AnyElement {
+    let fonts = &p.panel.fonts;
+    let style = p.s.area_style(area);
     let mut options: Vec<(usize, Cow<'static, str>)> = vec![(0, t!("settings.font_default"))];
     options.extend(
         fonts
@@ -455,59 +445,74 @@ fn font_card(s: &Settings, fonts: &std::rc::Rc<Vec<SharedString>>, ui: &Ui) -> A
     // Fonts still loading, or the font was removed: show the configured name anyway.
     let mut current = fonts
         .iter()
-        .position(|name| name.as_ref() == s.font)
+        .position(|name| name.as_ref() == style.font)
         .map_or(0, |ix| ix + 1);
-    if current == 0 && !s.font.is_empty() {
+    let missing = current == 0 && !style.font.is_empty();
+    if missing {
         current = options.len();
-        options.push((current, Cow::Owned(s.font.clone())));
+        options.push((current, Cow::Owned(style.font.clone())));
     }
-    // Each option is drawn in its own font; "Default" in the default UI font.
-    let names: std::rc::Rc<Vec<SharedString>> = std::rc::Rc::new(
-        options
-            .iter()
-            .enumerate()
-            .map(|(ix, (_, name))| {
-                if ix == 0 {
-                    theme::default_ui_font()
-                } else {
-                    SharedString::from(name.to_string())
-                }
-            })
-            .collect(),
-    );
+    // Share the installed names across the four pickers. A missing font is the last option.
     let font_of: OptionFont = {
-        let names = Rc::clone(&names);
-        std::rc::Rc::new(move |ix: usize| names.get(ix).cloned())
+        let names = Rc::clone(fonts);
+        let extra = missing.then(|| SharedString::from(style.font));
+        Rc::new(move |ix| match ix {
+            0 => Some(theme::default_ui_font()),
+            _ => names.get(ix - 1).cloned().or_else(|| extra.clone()),
+        })
     };
     // Live sample under the name, in the chosen font.
     let sample = div()
-        .text_size(theme::fs_13())
+        .text_size(area.with(theme::fs_13))
+        .truncate()
         .text_color(theme::text_muted())
-        .when_some(names.get(current).cloned(), gpui::Styled::font_family)
+        .when_some(font_of(current), gpui::Styled::font_family)
         .child(t!("settings.font_sample").into_owned())
         .into_any_element();
     let fonts = Rc::clone(fonts);
+    let font = choice_with(
+        font_id,
+        &options,
+        current,
+        move |ix: usize, cx| {
+            let fonts = Rc::clone(&fonts);
+            set(cx, move |st| {
+                let mut style = st.area_style(area);
+                if ix == 0 {
+                    style.font.clear();
+                } else if let Some(name) = fonts.get(ix - 1) {
+                    style.font = name.to_string();
+                }
+                st.set_area_style(area, style);
+            });
+        },
+        Some(font_of),
+        p.ui,
+    );
+    let scale = choice(
+        scale_id,
+        &theme::SCALES.map(|pct| (pct, Cow::Owned(format!("{pct}%")))),
+        style.scale,
+        move |st, pct| {
+            let mut style = st.area_style(area);
+            style.scale = pct;
+            st.set_area_style(area, style);
+        },
+        p.ui,
+    );
+    let controls = div()
+        .flex()
+        .gap(theme::s_8())
+        .when(p.ui.viewport.width < theme::scaled_px(940.), |d| {
+            d.flex_col()
+        })
+        .child(font)
+        .child(scale);
     row(
         Icon::Font,
-        t!("settings.font").into_owned().into(),
+        t!(title).into_owned().into(),
         Some(sample),
-        choice_with(
-            "font",
-            &options,
-            current,
-            move |ix: usize, cx| {
-                let fonts = Rc::clone(&fonts);
-                set(cx, move |st| {
-                    if ix == 0 {
-                        st.font.clear();
-                    } else if let Some(name) = fonts.get(ix - 1) {
-                        st.font = name.to_string();
-                    }
-                });
-            },
-            Some(font_of),
-            ui,
-        ),
+        controls.into_any_element(),
     )
 }
 

@@ -32,6 +32,39 @@ fn set_windows_icons(cx: &mut VisualTestContext, enabled: bool) {
     cx.run_until_parked();
 }
 
+#[cfg(windows)]
+#[gpui::test]
+fn vcs_badges_follow_paths_across_icon_styles_and_views(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\icons",
+        vec![dir("Work"), file("a.txt", 10), file("b.txt", 10)],
+    );
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\icons");
+    wait_until(cx, &view, "listing", loaded(r"C:\icons"));
+    let work = cx.update(|_, cx| {
+        crate::vcs_badges::set_for_test(cx, &[r"C:\icons\Work", r"C:\icons\a.txt"])
+    });
+    cx.run_until_parked();
+    let paths = work.try_iter().last().expect("paths on screen");
+    for name in ["Work", "a.txt", "b.txt"] {
+        assert!(paths.contains(&PathBuf::from(r"C:\icons").join(name)));
+    }
+    for windows in [false, true] {
+        set_windows_icons(cx, windows);
+        for keys in ["ctrl-shift-6", "ctrl-shift-2"] {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+            assert!(cx.debug_bounds(r"vcs-badge:C:\icons\Work").is_some());
+            assert!(cx.debug_bounds(r"vcs-badge:C:\icons\a.txt").is_some());
+            assert!(cx.debug_bounds(r"vcs-badge:C:\icons\b.txt").is_none());
+        }
+    }
+    cx.update(|_, cx| crate::vcs_badges::set_for_test(cx, &[]));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(r"vcs-badge:C:\icons\a.txt").is_none());
+}
+
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "Windows icon setting")]
 fn windows_icons_on_home_do_not_open_recent_files(cx: &mut TestAppContext) {
@@ -46,10 +79,91 @@ fn windows_icons_on_home_do_not_open_recent_files(cx: &mut TestAppContext) {
     open_home(cx, false);
     set_windows_icons(cx, true);
     draw_until(cx, "recent file icon", |_| {
-        !shell.type_icons.lock().is_empty()
+        shell.type_icons.lock().iter().any(|ext| ext == "txt")
     });
-    assert_eq!(*shell.type_icons.lock(), ["txt"]);
+    let mut requests = shell.type_icons.lock().clone();
+    requests.retain(|ext| ext != "<folder>");
+    assert_eq!(requests, ["txt"]);
     assert!(shell.icons.lock().is_empty());
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn folder_icons_follow_the_style_and_size_of_each_area(cx: &mut TestAppContext) {
+    use crate::settings::{AreaStyle, SettingsStore};
+    use crate::theme::{self, Area};
+    use gpui::px;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\s", vec![dir("Work")]);
+    fs.insert_dir(r"C:\s\Work", vec![dir("Child")]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\s");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\s"));
+    cx.simulate_resize(gpui::size(px(1700.), px(950.)));
+    let original = settings(cx);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.pinned = vec![PathBuf::from(r"C:\s\Work")];
+                    st.preview_pane = true;
+                    st.set_area_style(
+                        Area::Sidebar,
+                        AreaStyle {
+                            font: "Arial".into(),
+                            scale: 90,
+                        },
+                    );
+                    st.set_area_style(
+                        Area::Main,
+                        AreaStyle {
+                            font: "Segoe UI".into(),
+                            scale: 125,
+                        },
+                    );
+                    st.set_area_style(
+                        Area::Preview,
+                        AreaStyle {
+                            font: "Tahoma".into(),
+                            scale: 150,
+                        },
+                    );
+                },
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down");
+    draw_until(cx, "child in preview", |cx| {
+        cx.debug_bounds("folder-row-0").is_some()
+    });
+    assert_eq!(
+        cx.debug_bounds("folder-row-0").unwrap().size.height,
+        px(42.)
+    );
+    assert_eq!(theme::sidebar_full_width(), px(223.2));
+    set_windows_icons(cx, true);
+    let regions = [
+        (Area::Sidebar, "windows-folder-Sidebar", "Arial"),
+        (Area::Main, "windows-folder-Main", "Segoe UI"),
+        (Area::Preview, "windows-folder-Preview", "Tahoma"),
+    ];
+    for (area, selector, family) in regions {
+        draw_until(cx, selector, |cx| cx.debug_bounds(selector).is_some());
+        let font = area.with(|| theme::ui_font_at(gpui::FontWeight::NORMAL));
+        assert_eq!(font.family.as_ref(), family);
+        let width = cx.debug_bounds(selector).unwrap().size.width;
+        assert!(width > area.with(theme::icon), "{area:?} {width:?}");
+    }
+    set_windows_icons(cx, false);
+    for (_, selector, _) in regions {
+        assert!(cx.debug_bounds(selector).is_none());
+    }
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| *st = original, cx));
+    });
+    cx.run_until_parked();
 }
 
 #[gpui::test]

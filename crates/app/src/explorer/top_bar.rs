@@ -49,7 +49,7 @@ use crate::layout::{
     BarPlace, Item,
     marks::{self, Mark},
 };
-use crate::theme;
+use crate::theme::{self, UiFont as _};
 use crate::workspace::TooltipBelowExt as _;
 
 /// Set while this Arke runs as administrator beside a desktop that doesn't (#955). It never
@@ -583,8 +583,9 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        (marks::on() || (!self.display.bar.toolbar_hidden && self.display.bar.rows.is_some()))
-            .then(|| self.render_arranged_row(BarPlace::Toolbar, window, cx))
+        (marks::on() || (!self.display.bar.toolbar_hidden && self.display.bar.rows.is_some())).then(
+            || theme::Area::Main.draw(|| self.render_arranged_row(BarPlace::Toolbar, window, cx)),
+        )
     }
 
     /// The search box with the pane's commands (it's drawn in the title row, outside the pane).
@@ -892,6 +893,8 @@ impl Explorer {
             "pane-row"
         };
         let mut row = Self::bar_space(div(), cx)
+            .ui_font()
+            .text_size(theme::fs_14())
             .id(id)
             .debug_selector(move || id.to_owned())
             .overflow_x_scroll()

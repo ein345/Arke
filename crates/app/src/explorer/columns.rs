@@ -414,6 +414,15 @@ impl Explorer {
                 let shown = super::view::cells::shown_name(entry, show_ext);
                 let cut = name_width(window, &shown) > width - parent_row_chrome(is_dir);
                 let drop_to = is_dir.then(|| path.clone());
+                let visual = listed_visual(
+                    shares,
+                    entry,
+                    known.get(ix - start).copied().flatten(),
+                    images.get(ix - start).cloned().flatten(),
+                    theme::icon(),
+                    theme::icon(),
+                    self.measured.ui_scale,
+                );
                 div()
                     .id(("parent-col", ix))
                     .debug_selector(move || format!("parent-row-{ix}"))
@@ -445,15 +454,7 @@ impl Explorer {
                         theme::text()
                     })
                     .when(is_cut, |d| d.opacity(0.5))
-                    .child(listed_visual(
-                        shares,
-                        entry,
-                        known.get(ix - start).copied().flatten(),
-                        images.get(ix - start).cloned().flatten(),
-                        theme::icon(),
-                        theme::icon(),
-                        self.measured.ui_scale,
-                    ))
+                    .child(crate::vcs_badges::entry(visual, theme::icon(), Some(&dir), entry, cx))
                     .child(
                         div()
                             .flex_1()

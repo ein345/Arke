@@ -741,6 +741,7 @@ impl Explorer {
     }
 
     pub(crate) fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        crate::vcs_badges::refresh(cx);
         self.folder_sizes.invalidate();
         self.revisit_cloud_folder();
         self.reload(cx);

@@ -63,6 +63,29 @@ fn window(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext
     (ws, cx)
 }
 
+#[cfg(windows)]
+#[gpui::test]
+fn vcs_badges_follow_favorite_tiles_and_tree_rows_outside_the_listing(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |st| {
+        st.favorites = Some(vec![p("a")]);
+        st.pinned = vec![p("c")];
+    });
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    view.update(cx, |v, cx| v.navigate(p("d"), NavKind::New, cx));
+    wait_until(cx, &view, "empty folder", loaded(r"C:\w\d"));
+    let work = cx.update(|_, cx| crate::vcs_badges::set_for_test(cx, &[r"C:\w\a", r"C:\w\c"]));
+    refresh(cx);
+    let paths = work.try_iter().last().expect("visible sidebar folders");
+    assert!(paths.contains(&p("a")) && paths.contains(&p("c")));
+    for (item, mark) in [
+        ("tile-slot-0", r"vcs-badge:C:\w\a"),
+        ("pin-row-0", r"vcs-badge:C:\w\c"),
+    ] {
+        assert!(bounds(cx, item).contains(&bounds(cx, mark).center()));
+    }
+}
+
 /// Over the file list, outside the sidebar: its blank space below the folders, where nothing
 /// takes a favorite.
 fn over_the_content() -> Point<Pixels> {

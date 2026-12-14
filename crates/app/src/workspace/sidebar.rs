@@ -32,7 +32,7 @@ use crate::explorer::{Added, DropPlace, Explorer, TakesDrops as _};
 use crate::redraw::Stores;
 use crate::shell::{KnownFolder, PlaceKind};
 use crate::text_input::TextInput;
-use crate::theme;
+use crate::theme::{self, UiFont as _};
 
 use favorites::FavoriteRename;
 use tree::Tree;
@@ -1011,6 +1011,7 @@ impl Sidebar {
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::redraw::drawing(cx.entity_id());
+        crate::vcs_badges::drawing(window, cx);
         self.window_scale.set(window.scale_factor());
         // The layout editor open: the places' rows note where they are, to slide when the
         // sections change order.
@@ -1029,6 +1030,8 @@ impl Render for Sidebar {
         // sidebar slides, so the panes are laid out once, at their new size.
         let column = div()
             .size_full()
+            .ui_font()
+            .text_size(theme::fs_14())
             .relative()
             .flex()
             .flex_col()

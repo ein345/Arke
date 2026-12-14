@@ -22,6 +22,7 @@ use rust_i18n::t;
 
 use super::super::details::DateTexts;
 use super::super::sizes::Total;
+use super::super::view::cells::type_glyph;
 use super::super::{AppEvent, Services, kind_icon};
 use super::load::{PdfCache, gzip_summary, shows_pixel_size};
 use super::quick_look::media_loading;
@@ -31,7 +32,7 @@ use super::{LOADING_GRACE, PdfPage, Preview, PreviewBody, SKELETON_PULSE};
 use crate::a11y::A11yExt as _;
 use crate::scrollbar::ScrollbarDrag;
 use crate::splitter::{DragEnd, Splitter};
-use crate::theme;
+use crate::theme::{self, UiFont as _};
 
 /// What the preview draws from its pane's state, which the pane keeps current
 /// ([`PreviewPane::set_props`]).
@@ -482,10 +483,11 @@ impl PreviewPane {
                     .flex()
                     .items_start()
                     .gap(theme::s_12())
-                    .child(div().flex_none().child(kind_icon(
-                        known_kind(&preview.path, &preview.entry),
-                        theme::icon_lg(),
-                    )))
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(preview_icon(preview, theme::icon_lg())),
+                    )
                     .child(
                         div()
                             .flex()
@@ -912,10 +914,7 @@ impl PreviewPane {
                 .px(theme::s_12())
                 .text_size(theme::fs_12())
                 .text_color(theme::text_subtle())
-                .child(kind_icon(
-                    known_kind(&preview.path, &preview.entry),
-                    crate::theme::scaled_px(64.),
-                ))
+                .child(preview_icon(preview, theme::scaled_px(64.)))
                 .child(div().text_center().child(gzip_summary(inner)))
                 .into_any_element(),
             PreviewBody::Markdown(text, images) => div()
@@ -968,10 +967,7 @@ impl PreviewPane {
                 .px(theme::s_12())
                 .text_size(theme::fs_12())
                 .text_color(theme::text_subtle())
-                .child(kind_icon(
-                    known_kind(&preview.path, &preview.entry),
-                    crate::theme::scaled_px(32.),
-                ))
+                .child(preview_icon(preview, theme::scaled_px(32.)))
                 .child(div().text_center().child(reason.clone()))
                 .into_any_element(),
             PreviewBody::Nothing => div()
@@ -979,10 +975,7 @@ impl PreviewPane {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(kind_icon(
-                    known_kind(&preview.path, &preview.entry),
-                    crate::theme::scaled_px(64.),
-                ))
+                .child(preview_icon(preview, theme::scaled_px(64.)))
                 .into_any_element(),
         }
     }
@@ -1432,9 +1425,20 @@ impl Render for PreviewPane {
     }
 }
 
+fn preview_icon(preview: &Preview, size: Pixels) -> AnyElement {
+    let kind = known_kind(&preview.path, &preview.entry);
+    type_glyph(
+        kind,
+        (!preview.entry.is_dir_like()).then(|| preview.entry.extension()),
+        size,
+    )
+}
+
 /// The side preview's box, `width` wide.
 pub(in crate::explorer) fn preview_frame(width: Pixels) -> gpui::Div {
     div()
+        .ui_font()
+        .text_size(theme::fs_14())
         .w(width)
         .flex_none()
         .h_full()

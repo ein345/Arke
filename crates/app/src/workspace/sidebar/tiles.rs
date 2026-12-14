@@ -276,7 +276,7 @@ impl Sidebar {
                 d.text_color(theme::text_muted())
                     .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
             })
-            .child(glyph)
+            .child(crate::vcs_badges::folder(glyph, tile_icon_size(large), path, cx))
             .child(name)
             .with_file_drop(Workspace::favorite_drop_place(path, true, ix, self.workspace.clone()), cx)
             // Drag to reorder (live, see `tile_drag_shell`) or onto the list below.

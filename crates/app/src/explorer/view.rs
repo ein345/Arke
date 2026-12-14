@@ -270,6 +270,7 @@ impl Explorer {
 impl Render for Explorer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::redraw::drawing(cx.entity_id());
+        crate::vcs_badges::drawing(window, cx);
         crate::a11y::sync(window);
         #[cfg(test)]
         {
@@ -552,15 +553,14 @@ impl Explorer {
             None
         } else if self.preview_shown() {
             // The column view previews in its own last column (when it has room for one).
-            Some(
+            Some(theme::Area::Preview.draw(|| {
                 frame()
                     .items_center()
                     .justify_center()
                     .text_size(theme::fs_12())
                     .text_color(theme::text_subtle())
                     .child(t!("preview.in_last_column").to_string())
-                    .into_any_element(),
-            )
+            }))
         } else {
             Some(self.side_preview(frame, cx))
         };

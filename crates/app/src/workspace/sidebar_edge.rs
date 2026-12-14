@@ -33,7 +33,7 @@ impl Workspace {
             return;
         }
         let drawn = f32::from(self.sidebar.read(cx).places_scroll.bounds().size.height);
-        let base = drawn * 100. / theme::scale_pct() as f32;
+        let base = drawn * 100. / theme::Area::Sidebar.scale_pct() as f32;
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.sidebar_split = base, cx));
         cx.notify();
     }
@@ -70,7 +70,8 @@ impl Workspace {
                     Self::reset_sidebar_width(cx);
                 }))
                 .on_drag(cx.listener(|_, e: &MouseMoveEvent, _, cx| {
-                    let base = f32::from(e.position.x) * 100. / theme::scale_pct() as f32;
+                    let base =
+                        f32::from(e.position.x) * 100. / theme::Area::Sidebar.scale_pct() as f32;
                     if theme::set_sidebar_base(base) {
                         cx.notify();
                     }

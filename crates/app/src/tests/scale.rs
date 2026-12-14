@@ -1,8 +1,8 @@
 //! Interface scale and the resizable sidebar.
 
 use super::*;
-use crate::settings::{Settings, SettingsStore};
-use crate::theme;
+use crate::settings::{AreaStyle, Settings, SettingsStore};
+use crate::theme::{self, Area};
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px};
 
 /// The interface scale multiplies every themed size; 100% leaves them alone and
@@ -41,6 +41,88 @@ fn interface_scale_and_sidebar_width_persist() {
     let old: Settings = serde_json::from_str(r#"{"density":"compact"}"#).unwrap();
     assert_eq!(old.ui_scale, 100);
     assert!(old.sidebar_width.abs() < 1e-3);
+}
+
+#[test]
+fn legacy_font_and_scale_are_kept_until_each_area_is_edited() {
+    let mut settings: Settings =
+        serde_json::from_str(r#"{"font":"Segoe UI","ui_scale":125}"#).unwrap();
+    let old = AreaStyle {
+        font: "Segoe UI".into(),
+        scale: 125,
+    };
+    for area in [Area::Sidebar, Area::Main, Area::Preview, Area::Other] {
+        assert_eq!(settings.area_style(area), old);
+    }
+    let other = AreaStyle {
+        font: String::new(),
+        scale: 90,
+    };
+    let main = AreaStyle {
+        font: "Arial".into(),
+        scale: 110,
+    };
+    settings.set_area_style(Area::Other, other.clone());
+    settings.set_area_style(Area::Main, main.clone());
+    let saved: Settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+    assert_eq!(saved.area_style(Area::Other), other);
+    assert_eq!(saved.area_style(Area::Sidebar), old);
+    assert_eq!(saved.area_style(Area::Main), main);
+    assert_eq!(saved.area_style(Area::Preview), old);
+}
+
+#[gpui::test]
+fn font_and_scale_pickers_only_change_their_own_area(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\s", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\s");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\s"));
+    cx.simulate_resize(gpui::size(px(1600.), px(1900.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.appearance"));
+    let original = settings(cx);
+    let panel = ws
+        .read_with(cx, |ws, _| ws.settings_panel_for_test())
+        .unwrap();
+    panel.update(cx, |p, cx| {
+        p.set_fonts_for_test(&["Arial".to_owned(), "Tahoma".to_owned()]);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click_drawn_with(cx, "preview-font", Modifiers::none());
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    let areas = [Area::Other, Area::Sidebar, Area::Main, Area::Preview];
+    for (ix, selector) in ["ui-scale", "sidebar-scale", "main-scale", "preview-scale"]
+        .into_iter()
+        .enumerate()
+    {
+        click_drawn_with(cx, selector, Modifiers::none());
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        let current = settings(cx);
+        for (n, area) in areas.into_iter().enumerate() {
+            let expected = if n <= ix { 110 } else { 100 };
+            assert_eq!(
+                current.area_style(area).font,
+                if area == Area::Preview { "Arial" } else { "" }
+            );
+            assert_eq!(
+                current.area_style(area).scale,
+                expected,
+                "{selector} {area:?}"
+            );
+            assert_eq!(area.scale_pct(), expected);
+        }
+    }
+    // The window scale is shared with other tests in this process.
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| *st = original, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(theme::scale_pct(), 100);
 }
 
 /// Changing the scale in the settings store resizes the open window right away.

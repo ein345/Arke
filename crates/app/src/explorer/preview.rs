@@ -1048,11 +1048,13 @@ impl Explorer {
         frame: impl FnOnce() -> gpui::Div,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let count = self.preview_selection_count();
-        if count > 1 {
-            return self.selection_summary(frame(), count, cx);
-        }
-        self.preview.clone().into_any_element()
+        theme::Area::Preview.draw(|| {
+            let count = self.preview_selection_count();
+            if count > 1 {
+                return self.selection_summary(frame(), count, cx);
+            }
+            self.preview.clone().into_any_element()
+        })
     }
 
     fn preview_selection_count(&self) -> usize {

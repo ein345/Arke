@@ -27,21 +27,21 @@ pub(super) fn name_min() -> gpui::Pixels {
 }
 /// Preview pane width bounds; in between it takes [`PREVIEW_SHARE`] of the window.
 pub(super) fn preview_w_min() -> gpui::Pixels {
-    crate::theme::scaled_px(280.)
+    theme::Area::Preview.scaled_px(280.)
 }
 pub(super) fn preview_w_max() -> gpui::Pixels {
-    crate::theme::scaled_px(380.)
+    theme::Area::Preview.scaled_px(380.)
 }
 /// Share of the window width the preview pane takes between its bounds.
 const PREVIEW_SHARE: f32 = 0.22;
 /// Narrowest the preview pane gets when squeezed by a narrow pane; below this it's hidden instead.
 /// Also the narrowest it can be dragged.
 pub(super) fn preview_min() -> gpui::Pixels {
-    crate::theme::scaled_px(220.)
+    theme::Area::Preview.scaled_px(220.)
 }
 /// Widest the preview pane can be dragged (the list keeps its own minimum on top of this).
 pub(super) fn preview_drag_max() -> gpui::Pixels {
-    crate::theme::scaled_px(960.)
+    theme::Area::Preview.scaled_px(960.)
 }
 /// Details row padding: left and right (the last column keeps this much air before its divider).
 pub(super) fn row_pad_l() -> Pixels {

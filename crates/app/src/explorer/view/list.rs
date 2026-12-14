@@ -512,6 +512,17 @@ impl Explorer {
                     .then(|| self.item_checkbox(ix, is_selected, cx));
                 // Where an input method's composition shows (`list_ime.rs`).
                 let ime_anchor = (focused && cursor == Some(ix)).then(|| self.ime_anchor_probe());
+                let visual = listed_visual(
+                    shares,
+                    entry,
+                    known.get(k).copied().flatten(),
+                    image,
+                    theme::icon(),
+                    theme::icon(),
+                    self.measured.ui_scale,
+                );
+                let visual =
+                    crate::vcs_badges::entry(visual, theme::icon(), self.current_path(), entry, cx);
                 self.row_shell(ix, is_selected, is_cursor, focused, cx)
                     .when(tips.get(k).copied().unwrap_or(false), |d| {
                         d.tooltip(crate::workspace::tooltip(SharedString::from(&*entry.name)))
@@ -532,20 +543,7 @@ impl Explorer {
                     .child(
                         self.name_block()
                             .children(check)
-                            .child(self.tree_lead(
-                                ix,
-                                entry,
-                                listed_visual(
-                                    shares,
-                                    entry,
-                                    known.get(k).copied().flatten(),
-                                    image,
-                                    theme::icon(),
-                                    theme::icon(),
-                                    self.measured.ui_scale,
-                                ),
-                                cx,
-                            ))
+                            .child(self.tree_lead(ix, entry, visual, cx))
                             .child(self.name_column(
                                 ix,
                                 entry,
@@ -813,6 +811,26 @@ impl Explorer {
                         let image = images.get(k).cloned().flatten();
                         let known = known_folders.get(k).copied().flatten();
                         let play = self.play_mark(entry, image.as_deref(), shares, tile);
+                        let visual = match image {
+                            // Only a plain native folder gets a collage of its pictures.
+                            Some(pictures)
+                                if !shares
+                                    && !self.display.windows_icons
+                                    && known.is_none()
+                                    && MediaKey::shows_pictures(entry) =>
+                            {
+                                folder_with_pictures(pictures, tile.icon)
+                            }
+                            image => listed_visual(
+                                shares,
+                                entry,
+                                known,
+                                image,
+                                tile.image,
+                                tile.icon,
+                                self.measured.ui_scale,
+                            ),
+                        };
                         let label = self.tile_label(ix, entry, rename_input, cx);
                         // Folder compare badge (top-right) and check box (top-left)
                         let badge =
@@ -857,28 +875,9 @@ impl Explorer {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(match image {
-                                        // A plain folder only gets an image for its pictures
-                                        // (a custom icon makes it another kind of folder, and a
-                                        // known folder shows its own icon, #915).
-                                        Some(pictures)
-                                            if !shares
-                                                && !self.display.windows_icons
-                                                && known.is_none()
-                                                && MediaKey::shows_pictures(entry) =>
-                                        {
-                                            folder_with_pictures(pictures, tile.icon)
-                                        }
-                                        image => listed_visual(
-                                            shares,
-                                            entry,
-                                            known,
-                                            image,
-                                            tile.image,
-                                            tile.icon,
-                                            self.measured.ui_scale,
-                                        ),
-                                    })
+                                    .child(crate::vcs_badges::entry(
+                                        visual, tile.icon, self.current_path(), entry, cx,
+                                    ))
                                     .children(play),
                             )
                             .child(label)

@@ -456,6 +456,31 @@ macro_rules! plain {
     };
 }
 
+/// Keep each area's two controls together for search, reset and undo.
+macro_rules! area_row {
+    ($order:literal, $area:ident, $title:literal, $font:literal, $scale:literal) => {
+        Row::new((P::Appearance, G::Type, $order), $font, $title, |p, _| {
+            appearance::font_card(p, theme::Area::$area, $title, $font, $scale)
+        })
+        .words(&["settings.font", "settings.ui_scale", "zoom", "size"])
+        .holds(Holds::Value(Value {
+            differs: |s, d| s.area_style(theme::Area::$area) != d.area_style(theme::Area::$area),
+            copy: |to, from| {
+                to.set_area_style(theme::Area::$area, from.area_style(theme::Area::$area))
+            },
+            words: |s| {
+                let style = s.area_style(theme::Area::$area);
+                let name = if style.font.is_empty() {
+                    t!("settings.font_default")
+                } else {
+                    Cow::Owned(style.font)
+                };
+                Cow::Owned(format!("{name} · {}%", style.scale))
+            },
+        }))
+    };
+}
+
 /// An on/off setting.
 macro_rules! on_off {
     ($field:ident) => {
@@ -632,32 +657,28 @@ pub(super) static ROWS: &[Row] = &[
                 )
         },
     })),
-    Row::new(
-        (P::Appearance, G::Type, 10),
-        "font",
-        "settings.font",
-        appearance::font,
-    )
-    .holds(plain!(font, |s| if s.font.is_empty() {
-        t!("settings.font_default")
-    } else {
-        Cow::Owned(s.font.clone())
-    })),
-    Row::new(
-        (P::Appearance, G::Type, 20),
-        "ui-scale",
-        "settings.ui_scale",
-        appearance::ui_scale,
-    )
-    .words(&["zoom", "size"])
-    .holds(plain!(ui_scale, |s| Cow::Owned(format!("{}%", s.ui_scale)))),
+    area_row!(
+        10,
+        Sidebar,
+        "settings.font_sidebar",
+        "sidebar-font",
+        "sidebar-scale"
+    ),
+    area_row!(15, Main, "settings.font_main", "main-font", "main-scale"),
+    area_row!(
+        20,
+        Preview,
+        "settings.font_preview",
+        "preview-font",
+        "preview-scale"
+    ),
+    area_row!(25, Other, "settings.font_other", "font", "ui-scale"),
     Row::new(
         (P::Appearance, G::Type, 30),
         "density",
         "settings.list_density",
         appearance::density,
     )
-    .sub()
     .holds(plain!(density, |s| label_of(
         &appearance::density_options(),
         &s.density

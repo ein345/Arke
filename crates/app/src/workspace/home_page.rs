@@ -15,7 +15,7 @@ use crate::assets::Icon;
 use crate::home::{Favorite, HomeEvent, HomePage};
 use crate::page_filter::FilterPage as _;
 use crate::settings::SettingsStore;
-use crate::theme;
+use crate::theme::{self, UiFont as _};
 
 pub(super) struct HomeView {
     view: Entity<HomePage>,
@@ -667,7 +667,15 @@ impl Workspace {
                         .shadow(theme::elev_2())
                         .overflow_hidden()
                         .child(path_row)
-                        .child(div().flex().flex_1().min_h_0().child(page.view.clone()))
+                        .child(theme::Area::Main.draw(|| {
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_h_0()
+                                .ui_font()
+                                .text_size(theme::fs_14())
+                                .child(page.view.clone())
+                        }))
                         .children(toasts),
                 )
                 .into_any_element(),

@@ -145,7 +145,7 @@ impl IconSize {
         let t = (f32::from(self.0.saturating_sub(a.0)) / f32::from(b.0 - a.0)).clamp(0., 1.);
         let mix = |p: Pixels, q: Pixels| px(f32::from(p).mul_add(1. - t, f32::from(q) * t).round());
         // The tile constants are at 100%; the interface scale multiplies the result.
-        let k = theme::scale_pct() as f32 / 100.;
+        let k = theme::Area::Main.scale_pct() as f32 / 100.;
         theme::Tile {
             w: mix(ta.w, tb.w) * k,
             h: mix(ta.h, tb.h) * k,

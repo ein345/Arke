@@ -246,18 +246,20 @@ impl Explorer {
     /// Height taken outside the list: top bar, context bar, column header, bottom margin and list
     /// padding.
     fn list_chrome() -> Pixels {
-        theme::h_bar() + theme::h_ctx() + theme::h_header() + theme::paper_gap() + theme::s_8()
+        theme::h_bar()
+            + theme::Area::Main
+                .with(|| theme::h_ctx() + theme::h_header() + theme::paper_gap() + theme::s_8())
     }
 
     /// Split panes are half width, so outside compact density their rows are tighter than the
     /// density's.
     pub(crate) fn row_height(&self) -> Pixels {
-        match self.display.density {
+        theme::Area::Main.with(|| match self.display.density {
             Density::Compact => theme::h_row_compact(),
             _ if self.pane.split => theme::h_row_tight(),
             Density::Standard => theme::h_row(),
             Density::Comfortable => theme::h_row_comfortable(),
-        }
+        })
     }
 
     pub(super) fn page_rows(&self, window: &Window) -> usize {

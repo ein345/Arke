@@ -845,6 +845,12 @@ impl TableTime {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AreaStyle {
+    pub(crate) font: String,
+    pub(crate) scale: u32,
+}
+
 /// Every setting. Written by serde, read by `settings/read.rs`, which names each one.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[expect(
@@ -986,6 +992,10 @@ pub(crate) struct Settings {
     pub(crate) background_opacity: u8,
     /// Interface scale in percent (80..=150), on top of the Windows DPI scale.
     pub(crate) ui_scale: u32,
+    /// Older settings have just `font` and `ui_scale`. Each pane starts with those values.
+    pub(crate) sidebar_style: Option<AreaStyle>,
+    pub(crate) main_style: Option<AreaStyle>,
+    pub(crate) preview_style: Option<AreaStyle>,
     /// Dragged sidebar width at 100% scale; 0 is the default width.
     pub(crate) sidebar_width: f32,
     /// Height of the sidebar's places (favorites, This PC, Network) above the tabs, dragged on the
@@ -1276,6 +1286,9 @@ impl Default for Settings {
             background_image: None,
             background_opacity: 20,
             ui_scale: 100,
+            sidebar_style: None,
+            main_style: None,
+            preview_style: None,
             sidebar_width: 0.,
             sidebar_split: 0.,
             show_hidden: false,
@@ -1379,6 +1392,38 @@ const NET_PLACES_MAX: usize = 6;
 const NET_PLACES_REMOVED_MAX: usize = 100;
 
 impl Settings {
+    pub(crate) fn area_style(&self, area: crate::theme::Area) -> AreaStyle {
+        use crate::theme::Area;
+        let style = match area {
+            Area::Sidebar => self.sidebar_style.as_ref(),
+            Area::Main => self.main_style.as_ref(),
+            Area::Preview => self.preview_style.as_ref(),
+            Area::Other => None,
+        };
+        style.cloned().unwrap_or_else(|| AreaStyle {
+            font: self.font.clone(),
+            scale: self.ui_scale,
+        })
+    }
+
+    pub(crate) fn set_area_style(&mut self, area: crate::theme::Area, style: AreaStyle) {
+        use crate::theme::Area;
+        match area {
+            Area::Sidebar => self.sidebar_style = Some(style),
+            Area::Main => self.main_style = Some(style),
+            Area::Preview => self.preview_style = Some(style),
+            Area::Other => {
+                // Freeze inherited values before changing the window for the first time.
+                let old = self.area_style(Area::Other);
+                self.sidebar_style.get_or_insert_with(|| old.clone());
+                self.main_style.get_or_insert_with(|| old.clone());
+                self.preview_style.get_or_insert(old);
+                self.font = style.font;
+                self.ui_scale = style.scale;
+            }
+        }
+    }
+
     pub(crate) const fn use_windows_icons(&self) -> bool {
         cfg!(windows) && self.windows_icons
     }

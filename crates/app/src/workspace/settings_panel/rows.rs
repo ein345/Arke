@@ -435,6 +435,7 @@ pub(in crate::workspace) fn choice_with<T: Copy + PartialEq + 'static>(
         .key_stop()
         .h(theme::h_ctl())
         .min_w(dropdown_min_w())
+        .when(fonts.is_some(), |d| d.w(theme::scaled_px(180.)))
         .pl(theme::s_12())
         .pr(theme::s_8())
         .flex()
@@ -451,6 +452,7 @@ pub(in crate::workspace) fn choice_with<T: Copy + PartialEq + 'static>(
         })
         .child(
             div()
+                .when(fonts.is_some(), |d| d.min_w_0().truncate())
                 .when_some(label_font, gpui::Styled::font_family)
                 .child(label),
         )

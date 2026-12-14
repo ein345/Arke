@@ -464,13 +464,18 @@ fn plain_visual(
         // System icons are squares asked for at the size they are drawn at (the icon size on a
         // display scaled by `scale`) and keep icon size; thumbnails are decoded bigger and fill
         // the image area, and so does a photo's preview standing in for one, however small.
-        let size = if is_system_icon_image(image.size(0).width.0, icon_size, scale)
-            && !crate::media::is_preview(&image)
-        {
-            icon_size
-        } else {
-            image_size
-        };
+        let system = is_system_icon_image(image.size(0).width.0, icon_size, scale)
+            && !crate::media::is_preview(&image);
+        if system && entry.is_dir_like() {
+            return TypeGlyph {
+                kind: FileKind::Folder,
+                size: icon_size,
+                extension: None,
+                image: Some(image),
+            }
+            .into_any_element();
+        }
+        let size = if system { icon_size } else { image_size };
         return img(image)
             .size(size)
             .flex_none()
@@ -478,7 +483,8 @@ fn plain_visual(
             .object_fit(ObjectFit::Contain)
             .into_any_element();
     }
-    kind_icon(file_kind(entry), icon_size)
+    // The list has already queued the item's own key, including its Windows fallback.
+    svg_kind_icon(file_kind(entry), icon_size)
 }
 
 /// A folder holding pictures in the icons view (#324): the large folder icon with its pictures,
@@ -516,9 +522,76 @@ pub(crate) fn folder_with_pictures(pictures: Arc<RenderImage>, size: Pixels) -> 
         .into_any_element()
 }
 
+/// A folder in a tab, a favorite or a tree uses the same shell image as the list.
+pub(crate) fn kind_icon(kind: FileKind, size: Pixels) -> AnyElement {
+    if kind == FileKind::Folder {
+        return type_glyph(kind, None, size);
+    }
+    svg_kind_icon(kind, size)
+}
+
+/// `None` is a folder. Only the extension goes to the shell, including in archive previews.
+pub(crate) fn type_glyph(kind: FileKind, extension: Option<&str>, size: Pixels) -> AnyElement {
+    TypeGlyph {
+        kind,
+        size,
+        extension: extension.map(str::to_owned),
+        image: None,
+    }
+    .into_any_element()
+}
+
+#[derive(gpui::IntoElement)]
+struct TypeGlyph {
+    kind: FileKind,
+    size: Pixels,
+    extension: Option<String>,
+    image: Option<Arc<RenderImage>>,
+}
+
+impl gpui::RenderOnce for TypeGlyph {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let windows = crate::settings::SettingsStore::try_global(cx)
+            .is_some_and(|s| s.read(cx).settings.use_windows_icons());
+        let size = self.size;
+        let image = if windows && self.image.is_none() {
+            crate::media::MediaStore::shared_type_icon(self.extension.as_deref(), size, window, cx)
+        } else {
+            self.image
+        };
+        let Some(image) = image else {
+            return svg_kind_icon(self.kind, size);
+        };
+        // Compensate for the shell folder's transparent margins. Keep the layout slot,
+        // text and overlay anchors fixed. Large tiles already fill their image area.
+        let folder = windows && self.kind == FileKind::Folder;
+        let extra = if folder {
+            (size * 0.20).min(theme::s_4())
+        } else {
+            px(0.)
+        };
+        div()
+            .relative()
+            .size(size)
+            .flex_none()
+            .child(
+                img(image)
+                    .absolute()
+                    .top(-extra / 2.)
+                    .left(-extra / 2.)
+                    .size(size + extra)
+                    .when(folder, |i| {
+                        i.debug_selector(|| format!("windows-folder-{:?}", theme::Area::current()))
+                    })
+                    .object_fit(ObjectFit::Contain),
+            )
+            .into_any_element()
+    }
+}
+
 /// Layered kind icon: folders are two amber layers, files are white paper, outline and a colored
 /// glyph.
-pub(crate) fn kind_icon(kind: FileKind, size: Pixels) -> AnyElement {
+fn svg_kind_icon(kind: FileKind, size: Pixels) -> AnyElement {
     let layer = |icon: Icon, color: gpui::Rgba| {
         svg()
             .absolute()

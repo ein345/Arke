@@ -197,7 +197,7 @@ impl Workspace {
             .h_full()
             .children(title_row)
             .children(self.tab_strip_under_bar(window, cx))
-            .child(self.render_pane_area(window, cx))
+            .child(theme::Area::Main.draw(|| self.render_pane_area(window, cx)))
             .into_any_element()
     }
 
