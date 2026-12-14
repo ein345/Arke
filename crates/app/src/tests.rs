@@ -1968,6 +1968,19 @@ impl Shell for FakeShell {
         })
     }
 
+    fn system_type_icon(&self, ext: Option<&str>, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.type_icons
+            .lock()
+            .push(ext.unwrap_or("<folder>").to_owned());
+        self.type_icon_sizes.lock().push(px);
+        Some(arke_core::thumbs::Thumbnail {
+            width: px,
+            height: px,
+            rgba: vec![255; (px * px * 4) as usize],
+        })
+    }
+
     fn device_thumbnail(&self, path: &Path) -> Result<Option<Vec<u8>>, ShellError> {
         assert!(
             !arke_core::fs::is_ui_thread(),

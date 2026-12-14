@@ -37,6 +37,7 @@ use crate::explorer::drop_policy::Role;
 use crate::explorer::scope::Scope;
 use crate::explorer::{DropPlace, TakesDrops as _, kind_icon, spawn_thread};
 use crate::key_reorder::KeyMove;
+use crate::media::{MediaKey, MediaStore};
 use crate::page_filter::{FilterPage, FilterTarget, SearchBox, SearchBoxEvent};
 use crate::press_guard::is_double_click;
 use crate::settings::{SettingsStore, SidebarSection};
@@ -629,6 +630,19 @@ impl HomePage {
         let page = cx.weak_entity();
         let search = cx.new(|cx| SearchBox::new(page, window, cx));
         let searched = cx.subscribe_in(&search, window, Self::on_search);
+        let mut redraw = crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx);
+        if let Some(media) = MediaStore::existing(cx) {
+            redraw.push(cx.observe(&media, |this, _, cx| {
+                if this.show_recent
+                    && SettingsStore::global(cx)
+                        .read(cx)
+                        .settings
+                        .use_windows_icons()
+                {
+                    cx.notify();
+                }
+            }));
+        }
         let mut this = Self {
             shell,
             recent: None,
@@ -652,7 +666,7 @@ impl HomePage {
             reveal: Rc::new(Cell::new(false)),
             search,
             _search: searched,
-            _redraw: crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx),
+            _redraw: redraw,
             drop_tab: None,
             cards_origin: None,
             said: None,
@@ -886,7 +900,7 @@ impl HomePage {
         clippy::too_many_lines,
         reason = "Row layout kept together for easy comparison"
     )]
-    fn render_recent(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_recent(&self, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let note = |text: String| {
             div()
                 .px(theme::s_4())
@@ -901,6 +915,15 @@ impl HomePage {
         if recent.is_empty() {
             return note(t!("home.no_recent").into_owned());
         }
+        // Recent targets can be offline. Look up only their extensions, never their paths.
+        let media = MediaStore::existing(cx).filter(|_| {
+            SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .use_windows_icons()
+        });
+        let icon_px = crate::media::icon_source_px(f32::from(theme::icon()), scale);
+        let mut wanted = Vec::new();
         let rows = recent.iter().enumerate().map(|(ix, file)| {
             let name = file
                 .path
@@ -914,6 +937,12 @@ impl HomePage {
                 .path
                 .extension()
                 .map_or_default(|e| e.to_string_lossy().to_lowercase());
+            let image = media.as_ref().and_then(|media| {
+                let key = MediaKey::windows_type_icon(Some(&ext), icon_px);
+                let image = media.read(cx).get(&key);
+                wanted.push(key);
+                image
+            });
             let open = file.path.clone();
             let reveal = file.path.clone();
             let menu_path = file.path.clone();
@@ -936,7 +965,14 @@ impl HomePage {
                     d.bg(theme::selection())
                 })
                 .hover(|s| s.bg(theme::wash()))
-                .child(kind_icon(kind_for_extension(&ext), theme::icon()))
+                .child(match image {
+                    Some(image) => gpui::img(image)
+                        .size(theme::icon())
+                        .flex_none()
+                        .object_fit(gpui::ObjectFit::Contain)
+                        .into_any_element(),
+                    None => kind_icon(kind_for_extension(&ext), theme::icon()),
+                })
                 .child(
                     div()
                         .flex_1()
@@ -1037,7 +1073,7 @@ impl HomePage {
             )
             .into_any_element()
         });
-        div()
+        let list = div()
             .flex()
             .flex_col()
             .rounded(theme::r_8())
@@ -1046,7 +1082,12 @@ impl HomePage {
             .border_color(theme::line())
             .overflow_hidden()
             .children(rows)
-            .into_any_element()
+            .into_any_element();
+        if let Some(media) = media {
+            let view = cx.entity_id();
+            media.update(cx, |m, cx| m.want(view, wanted, cx));
+        }
+        list
     }
 
     /// Click opens (a double click, unless "Single click to open"; the first click of a double
@@ -1730,6 +1771,10 @@ impl Render for HomePage {
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::redraw::drawing(cx.entity_id());
+        if let Some(media) = MediaStore::existing(cx) {
+            let (window_id, view) = (window.window_handle().window_id(), cx.entity_id());
+            media.update(cx, |m, cx| m.drawing(window_id, view, cx));
+        }
         // A card drag that ended without a drop on a card (empty space, Esc): forgotten, so a
         // later drag of something else doesn't hide that card.
         self.cards.frame(cx.has_active_drag());
@@ -1954,7 +1999,7 @@ impl Render for HomePage {
                             })
                             .when(self.show_recent, |d| {
                                 d.child(Self::section(t!("home.recent")))
-                                    .child(self.render_recent(cx))
+                                    .child(self.render_recent(window.scale_factor(), cx))
                             }),
                     ),
             );

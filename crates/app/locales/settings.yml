@@ -1390,6 +1390,39 @@ settings.list_density:
   ru: "Плотность списка"
   fr: "Densité de la liste"
   ko: "목록 밀도"
+settings.file_icons:
+  en: File and folder icons
+  zh-TW: 檔案與資料夾圖示
+  zh-CN: 文件和文件夹图标
+  de: Datei- und Ordnersymbole
+  es: Iconos de archivos y carpetas
+  pt-BR: Ícones de arquivos e pastas
+  ja: ファイルとフォルダーのアイコン
+  ru: Значки файлов и папок
+  fr: Icônes des fichiers et dossiers
+  ko: 파일 및 폴더 아이콘
+settings.icons_native:
+  en: Native SVG icons
+  zh-TW: 原生 SVG 圖示
+  zh-CN: 原生 SVG 图标
+  de: Native SVG-Symbole
+  es: Iconos SVG nativos
+  pt-BR: Ícones SVG nativos
+  ja: 標準の SVG アイコン
+  ru: Встроенные значки SVG
+  fr: Icônes SVG natives
+  ko: 기본 SVG 아이콘
+settings.icons_windows:
+  en: Windows system icons
+  zh-TW: Windows 系統圖示
+  zh-CN: Windows 系统图标
+  de: Windows-Systemsymbole
+  es: Iconos del sistema Windows
+  pt-BR: Ícones do sistema Windows
+  ja: Windows システムアイコン
+  ru: Системные значки Windows
+  fr: Icônes système Windows
+  ko: Windows 시스템 아이콘
 settings.layout:
   en: "Layout"
   zh-TW: "版面"

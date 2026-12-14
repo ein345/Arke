@@ -231,6 +231,26 @@ pub(super) fn density(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElemen
     )
 }
 
+pub(super) fn file_icon_options() -> [(bool, Cow<'static, str>); 2] {
+    [
+        (false, t!("settings.icons_native")),
+        (true, t!("settings.icons_windows")),
+    ]
+}
+
+pub(super) fn file_icons(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row(
+        t!("settings.file_icons"),
+        choice(
+            "file-icons",
+            &file_icon_options(),
+            p.s.windows_icons,
+            |st, v| st.windows_icons = v,
+            p.ui,
+        ),
+    )
+}
+
 /// The background image card's thumbnail.
 pub(super) struct BackdropThumb {
     path: PathBuf,

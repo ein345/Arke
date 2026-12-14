@@ -184,11 +184,31 @@ fn type_icon(path: &Path, is_dir: bool) -> Option<Thumbnail> {
 /// asked first (Windows' own 16/32/48 px frame, no resampling), then the next larger ones to shrink
 /// from; 0 takes the largest.
 pub fn registered_type_icon(ext: &str, px: u32) -> Option<Thumbnail> {
+    shell_icon(Some(ext), px, true)
+}
+
+/// The shell's file or folder icon, including Windows' blank document for unregistered
+/// extensions. `None` means a directory, `Some("")` a file without an extension.
+pub fn system_type_icon(ext: Option<&str>, px: u32) -> Option<Thumbnail> {
+    shell_icon(ext, px, false)
+}
+
+fn shell_icon(ext: Option<&str>, px: u32, registered_only: bool) -> Option<Thumbnail> {
+    use std::ffi::OsStr;
+
     let _com = Com::init().ok()?;
-    let index = icon_index(std::ffi::OsStr::new(&format!("file.{ext}")), 0x80)?;
-    // A type nothing registered: Windows' blank document.
-    let blank = icon_index(std::ffi::OsStr::new("file.arke-unregistered-type"), 0x80)?;
-    if index == blank {
+    let index = match ext {
+        None => icon_index(OsStr::new("folder"), FILE_ATTRIBUTE_DIRECTORY.0),
+        Some("") => icon_index(OsStr::new("file"), FILE_ATTRIBUTE_NORMAL.0),
+        Some(ext) => icon_index(OsStr::new(&format!("file.{ext}")), FILE_ATTRIBUTE_NORMAL.0),
+    }?;
+    if registered_only
+        && index
+            == icon_index(
+                OsStr::new("file.arke-unregistered-type"),
+                FILE_ATTRIBUTE_NORMAL.0,
+            )?
+    {
         return None;
     }
     let mut icon = pick_icon(
@@ -196,7 +216,7 @@ pub fn registered_type_icon(ext: &str, px: u32) -> Option<Thumbnail> {
             .into_iter()
             .map(|side| list_icon(list_of_size(side), index)),
     )?;
-    if crate::windows::icons::is_link_extension(std::ffi::OsStr::new(ext)) {
+    if ext.is_some_and(|ext| crate::windows::icons::is_link_extension(OsStr::new(ext))) {
         crate::windows::icons::add_link_arrow(&mut icon, px);
     }
     Some(icon)
@@ -923,6 +943,14 @@ mod tests {
         )
         .unwrap();
         assert!(folder.bgra.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
+
+        // Keep both sizes on this thread. Concurrent first lookups on the process-wide
+        // shell image list can give one caller no icon.
+        for ext in [None, Some(""), Some("arke-unregistered-type"), Some("txt")] {
+            let icon = system_type_icon(ext, 16).expect("shell icon");
+            assert!(icon.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
+        }
+        assert!(registered_type_icon("arke-unregistered-type", 16).is_none());
     }
 
     fn square(side: u32, boxed: (u32, u32, u32, u32)) -> Thumbnail {

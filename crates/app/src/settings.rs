@@ -881,6 +881,8 @@ pub(crate) struct Settings {
     /// What closing the last tab does (#253, #255).
     pub(crate) last_tab: LastTabAction,
     pub(crate) density: Density,
+    /// Prefer Windows' file and folder icons in listings.
+    pub(crate) windows_icons: bool,
     /// Preview pane on the right.
     pub(crate) preview_pane: bool,
     /// External preview program: Space hands the item to this command line instead of opening
@@ -1230,6 +1232,7 @@ impl Default for Settings {
             new_tab: NewTabAction::default(),
             last_tab: LastTabAction::default(),
             density: Density::default(),
+            windows_icons: false,
             preview_pane: false,
             external_preview: String::new(),
             external_preview_switch: String::new(),
@@ -1376,6 +1379,10 @@ const NET_PLACES_MAX: usize = 6;
 const NET_PLACES_REMOVED_MAX: usize = 100;
 
 impl Settings {
+    pub(crate) const fn use_windows_icons(&self) -> bool {
+        cfg!(windows) && self.windows_icons
+    }
+
     /// Default sort from settings.
     pub(crate) fn default_sort(&self) -> SortSpec {
         SortSpec::by(
@@ -2496,6 +2503,18 @@ mod tests {
         let gray =
             parse_settings(br#"{"dark_shade": "gray"}"#, Path::new("settings.json")).unwrap();
         assert_eq!(gray.dark_shade, DarkShade::Gray);
+    }
+
+    #[test]
+    fn file_icon_style_defaults_to_native_and_round_trips() {
+        let path = Path::new("settings.json");
+        let mut settings = parse_settings(br#"{"theme":"dark"}"#, path).unwrap();
+        assert!(!settings.windows_icons);
+        settings.windows_icons = true;
+        let saved = serde_json::to_vec(&settings).unwrap();
+        let restored = parse_settings(&saved, path).unwrap();
+        assert!(restored.windows_icons);
+        assert_eq!(restored.use_windows_icons(), cfg!(windows));
     }
 
     /// Settings from before 0.7 kept one window's tabs and the last placement: they become the one

@@ -373,18 +373,20 @@ impl Explorer {
         let dir = listing.model.path.clone();
         let here = self.current_path().map(Path::to_path_buf);
         let shares = super::view::cells::lists_shares(Some(&dir));
-        // System icons for .exe/.lnk/.ico like the middle column, loaded after it so they don't
-        // compete.
-        let images: Vec<Option<Arc<gpui::RenderImage>>> = if self.media_ok(&dir, cx) {
+        // Use the middle column's icon style, queued after it so the two don't compete.
+        let allowed = self.media_ok(&dir, cx);
+        let images: Vec<Option<Arc<gpui::RenderImage>>> = if allowed || self.display.windows_icons {
             let icon_px =
                 crate::media::icon_source_px(f32::from(theme::icon()), self.measured.ui_scale);
+            let media = self.media.read(cx);
             let keys: Vec<Option<MediaKey>> = range
                 .clone()
                 .map(|ix| {
-                    entries
-                        .get(ix)
-                        .and_then(|e| MediaKey::for_entry(&dir, e, false))
-                        .map(|k| k.with_icon_px(icon_px))
+                    let entry = entries.get(ix)?;
+                    let primary = allowed
+                        .then(|| MediaKey::for_entry(&dir, entry, false))
+                        .flatten();
+                    media.display_key(entry, primary, icon_px, self.display.windows_icons)
                 })
                 .collect();
             self.side_images(&keys, cx)

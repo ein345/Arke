@@ -14,11 +14,12 @@
 //!   decode, an encrypted PDF) gets Windows' the same way (#751, #824).
 //! - Photos and videos on a phone get the small picture the phone has of them, one at a time
 //!   (#1009); the files themselves aren't read.
-//! - System icons: 1 background thread (COM STA), only for `.exe`, `.lnk`, `.ico`, and folders'
-//!   custom icons from their `desktop.ini` (#274); the same read tells Windows' own folders
-//!   (Desktop, Downloads...) apart, which get Arke's icons for them (#915).
-//! - Both only on local fixed drives (cached per drive letter, on unix per mount point; the check
-//!   itself runs in the background).
+//! - System icons: 1 background thread (COM STA). Per-item icons include `.exe`, `.lnk`, `.ico`
+//!   and folders customized via `desktop.ini` (#274). In the native style Arke draws its own
+//!   known folders (#915). In Windows style the shell also supplies ordinary folder and file
+//!   type icons, shared by extension and display size without reading the items.
+//! - File reads default to local disks (cached per drive letter, on Unix per mount point; the
+//!   check itself runs in the background).
 //! - A big JPEG's thumbnail is often the preview its EXIF block carries, read with the file's
 //!   first 128 KB alone (`arke_core::thumbs::picture_thumbnail`). On a spinning disk the thumbnail
 //!   and folder picture threads read one file at a time ([`DiskTurns`]), still decoding side by
@@ -106,6 +107,9 @@ pub(crate) fn thumb_cache() -> &'static ThumbCache {
 pub(crate) enum MediaKind {
     Thumbnail,
     SystemIcon,
+    /// Windows icon style: a shared folder (`*`) or extension (`*.ext`) icon. Kept separate
+    /// from `SystemIcon` because even the shell's blank document is wanted in this style.
+    WindowsIcon,
     /// A video's thumbnail: a frame, from Windows, made in a separate process (`thumb_host.rs`);
     /// for an audio file its cover art, the same way.
     Video,
@@ -525,11 +529,30 @@ impl MediaKey {
         })
     }
 
+    /// A Windows icon that never reads the item, even on a network share or cloud drive.
+    pub(crate) fn windows_icon(entry: &Entry, px: u32) -> Self {
+        Self::windows_type_icon((!entry.is_dir_like()).then(|| entry.extension()), px)
+    }
+
+    /// The same shared icon for places such as Home that only have a name. `None` is a folder.
+    pub(crate) fn windows_type_icon(ext: Option<&str>, px: u32) -> Self {
+        Self {
+            path: ext.map_or_else(
+                || PathBuf::from("*"),
+                |ext| PathBuf::from(format!("{TYPE_ICON_PREFIX}{ext}")),
+            ),
+            modified: None,
+            size: 0,
+            kind: MediaKind::WindowsIcon,
+            px,
+        }
+    }
+
     /// A system icon key that wants its icon at `px` physical pixels (see [`icon_source_px`]), so
     /// it is drawn 1:1 instead of being shrunk by the GPU. Other kinds are returned as they are.
     pub(crate) fn with_icon_px(mut self, px: u32) -> Self {
         // A folder icon asked at the thumbnail size keeps it.
-        if self.kind == MediaKind::SystemIcon
+        if matches!(self.kind, MediaKind::SystemIcon | MediaKind::WindowsIcon)
             || (self.kind == MediaKind::FolderIcon && self.px == 0)
         {
             self.px = px;
@@ -568,7 +591,7 @@ impl MediaKey {
         }
     }
 
-    /// The extension of a [`Self::type_icon`] key.
+    /// The extension of a type icon key. `Some("")` is an extensionless file.
     fn type_icon_extension(&self) -> Option<&str> {
         self.path.to_str()?.strip_prefix(TYPE_ICON_PREFIX)
     }
@@ -1083,6 +1106,8 @@ impl MediaStore {
                         Some(FolderLook::Icon(icon)) => Some(icon),
                         None => None,
                     }
+                } else if key.kind == MediaKind::WindowsIcon {
+                    shell.system_type_icon(key.type_icon_extension(), key.px)
                 } else {
                     match key.type_icon_extension() {
                         Some(ext) => shell.type_icon(ext, key.px),
@@ -1269,7 +1294,9 @@ impl MediaStore {
                 // again).
                 match key.kind {
                     MediaKind::Thumbnail | MediaKind::Preview => self.thumbs.acknowledge(&key),
-                    MediaKind::SystemIcon | MediaKind::FolderIcon => self.icons.acknowledge(&key),
+                    MediaKind::SystemIcon | MediaKind::WindowsIcon | MediaKind::FolderIcon => {
+                        self.icons.acknowledge(&key);
+                    }
                     MediaKind::Video => self.videos.acknowledge(&key),
                     MediaKind::Pdf => self.pdfs.acknowledge(&key),
                     MediaKind::FolderPictures => self.folder_pictures.acknowledge(&key),
@@ -1435,6 +1462,36 @@ impl MediaStore {
     /// rows don't look ([`Self::known_folder`]).
     pub(crate) fn knows_folders(&self) -> bool {
         !self.known.is_empty()
+    }
+
+    /// Keep real thumbnails and per-item icons in both styles. Once a read fails, Windows
+    /// mode falls back to the shared type icon. A missing shell icon leaves the SVG in place.
+    pub(crate) fn display_key(
+        &self,
+        entry: &Entry,
+        primary: Option<MediaKey>,
+        icon_px: u32,
+        windows_icons: bool,
+    ) -> Option<MediaKey> {
+        if !windows_icons {
+            return primary.map(|key| key.with_icon_px(icon_px));
+        }
+        if let Some(mut key) = primary {
+            // Let the shell resolve desktop.ini and special folders. Only folders already
+            // eligible for a local custom icon have a path here.
+            if key.kind == MediaKind::FolderIcon {
+                key.kind = MediaKind::SystemIcon;
+            }
+            key = key.with_icon_px(icon_px);
+            if key.kind == MediaKind::SystemIcon && key.type_icon_extension().is_some() {
+                key.kind = MediaKind::WindowsIcon;
+                return Some(key);
+            }
+            if !self.decoded.contains(&key) || self.decoded.image(&key).is_some() {
+                return Some(key);
+            }
+        }
+        Some(MediaKey::windows_icon(entry, icon_px))
     }
 
     /// Loaded image (`None` if failed or not loaded yet).
@@ -1653,7 +1710,9 @@ impl MediaStore {
             }
             match key.kind {
                 MediaKind::Thumbnail | MediaKind::Preview => thumbs.push(key.clone()),
-                MediaKind::SystemIcon | MediaKind::FolderIcon => icons.push(key.clone()),
+                MediaKind::SystemIcon | MediaKind::WindowsIcon | MediaKind::FolderIcon => {
+                    icons.push(key.clone());
+                }
                 MediaKind::Video => videos.push(key.clone()),
                 MediaKind::Pdf => pdfs.push(key.clone()),
                 MediaKind::FolderPictures => folders.push(key.clone()),

@@ -662,6 +662,19 @@ pub(super) static ROWS: &[Row] = &[
         &appearance::density_options(),
         &s.density
     ))),
+    Row::new(
+        (P::Appearance, G::Type, 35),
+        "file-icons",
+        "settings.file_icons",
+        appearance::file_icons,
+    )
+    .sub()
+    .when(|_| cfg!(windows))
+    .words(&["settings.icons_native", "settings.icons_windows"])
+    .holds(plain!(windows_icons, |s| label_of(
+        &appearance::file_icon_options(),
+        &s.windows_icons
+    ))),
     // Where the layout editor and the way back to the built-in arrangement can always be found,
     // whatever was hidden; the arrangement itself isn't a setting of any row (`layout.rs`).
     Row::new(

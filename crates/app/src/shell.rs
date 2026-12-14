@@ -1199,7 +1199,8 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = path;
         true
     }
-    /// System icon (only requested for `.exe`, `.lnk`, `.ico`). Background thread (COM, may read the file).
+    /// Item-specific icon (executables, shortcuts, customized folders). Background thread
+    /// (COM, may read the file).
     fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail>;
 
     /// The icon Windows has for files of type `ext` (lowercase, no dot) from the program
@@ -1208,6 +1209,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// it has one; 0 for the largest available). Background thread.
     fn type_icon(&self, _ext: &str, _px: u32) -> Option<arke_core::thumbs::Thumbnail> {
         None
+    }
+
+    /// Windows' icon for a folder (`None`) or file extension, including the generic document.
+    /// Background thread. Like `type_icon`, never opens the listed item.
+    fn system_type_icon(&self, ext: Option<&str>, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        self.type_icon(ext?, px)
     }
 
     /// Windows' thumbnail of a video (a frame), fitted within `max_side`, made in a separate

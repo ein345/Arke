@@ -1123,6 +1123,8 @@ pub(crate) struct DisplayPrefs {
     pub(crate) group_rows: bool,
     /// Show thumbnails in the grid (settings).
     pub(crate) show_thumbnails: bool,
+    /// Use the Windows shell's file and folder icons in listings.
+    pub(crate) windows_icons: bool,
     /// Read images and exe icons on network locations too (settings, off by default).
     pub(crate) network_thumbnails: bool,
     /// Names given to mapped drives and network places (settings), shown for their roots.
@@ -1151,6 +1153,7 @@ impl DisplayPrefs {
             status_chip: settings.status_chip,
             group_rows: settings.group_rows,
             show_thumbnails: settings.show_thumbnails,
+            windows_icons: settings.use_windows_icons(),
             network_thumbnails: settings.network_thumbnails,
             place_names: settings.place_names.clone(),
             language: crate::settings::Language::System,
@@ -1505,6 +1508,7 @@ impl Explorer {
             self.resolve_cursor();
         }
         self.display.show_thumbnails = settings.show_thumbnails;
+        self.display.windows_icons = settings.use_windows_icons();
         self.display.network_thumbnails = settings.network_thumbnails;
         self.display.place_names = settings.place_names.clone();
         self.tree_setting(settings.details_tree);

@@ -588,7 +588,9 @@ impl Explorer {
         // A folder shows the pictures it holds (#324) in the icons view from medium icons up, with
         // thumbnails on, and only on local disks: it reads the folder, which a network share or a
         // cloud folder must not be made to do for every subfolder shown.
+        // The picture cutout fits only the native SVG folder.
         let folder_px = thumb_px
+            .filter(|_| !self.display.windows_icons)
             .filter(|_| self.icons.size >= crate::explorer::IconSize::MEDIUM)
             .filter(|_| self.media_is_local(&dir, cx));
         // Known folders (Desktop, Downloads...) show their own icon instead (#915). Those found by
@@ -603,17 +605,18 @@ impl Explorer {
             }),
             self.measured.ui_scale,
         );
+        let media = self.media.read(cx);
         let key = |ix: usize| {
             entries.get(ix).and_then(|e| {
-                if allowed {
+                let primary = if allowed {
                     folder_px
                         .filter(|_| known.as_ref().is_none_or(|here| here.of(e).is_none()))
                         .and_then(|px| MediaKey::folder_pictures(&dir, e, px))
                         .or_else(|| MediaKey::sized(&dir, e, thumb_px))
                 } else {
                     MediaKey::unread(&dir, e, thumb_px.is_some())
-                }
-                .map(|k| k.with_icon_px(icon_px))
+                };
+                media.display_key(e, primary, icon_px, self.display.windows_icons)
             })
         };
         let keys: Vec<Option<MediaKey>> = range.clone().map(key).collect();
@@ -860,6 +863,7 @@ impl Explorer {
                                         // known folder shows its own icon, #915).
                                         Some(pictures)
                                             if !shares
+                                                && !self.display.windows_icons
                                                 && known.is_none()
                                                 && MediaKey::shows_pictures(entry) =>
                                         {
@@ -1203,13 +1207,17 @@ impl Explorer {
         let Some(results) = self.search.results.clone() else {
             return Vec::new();
         };
-        let shell = Arc::clone(&self.services.shell);
         let cursor = self.search.cursor;
         // "Search in this folder": locations start at that folder, below the folder shown.
         let base = self.search_in_name().map(PathBuf::from);
         // "Similar results" (#396) is a row between hits, not a hit.
         let similar = self.similar_row();
         let at = similar.map(|(at, _)| at);
+        // Results may span drives, network shares and online-only files. Ask for the
+        // association only, without accessing each hit's path.
+        let icon_px =
+            crate::media::icon_source_px(f32::from(theme::icon()), self.measured.ui_scale);
+        let mut wanted = Vec::new();
         let mut rows = Vec::with_capacity(range.len());
         for row in range {
             match super::super::similar::hit_at_row(row, at) {
@@ -1220,12 +1228,20 @@ impl Explorer {
                 }
                 Some(ix) => {
                     if let Some(hit) = results.hits.get(ix) {
+                        let image = if self.display.windows_icons {
+                            let key = MediaKey::windows_icon(&hit.entry, icon_px);
+                            let image = self.media.read(cx).get(&key);
+                            wanted.push(key);
+                            image
+                        } else {
+                            None
+                        };
                         rows.push(self.search_row(
                             ix,
                             hit,
                             cursor,
                             base.as_deref(),
-                            &shell,
+                            image,
                             focused,
                             cx,
                         ));
@@ -1233,6 +1249,8 @@ impl Explorer {
                 }
             }
         }
+        let view = cx.entity_id();
+        self.media.update(cx, |m, cx| m.want(view, wanted, cx));
         rows
     }
 
@@ -1243,7 +1261,7 @@ impl Explorer {
         hit: &Arc<arke_core::SearchHit>,
         cursor: Option<usize>,
         base: Option<&Path>,
-        shell: &Arc<dyn crate::shell::Shell>,
+        image: Option<Arc<RenderImage>>,
         focused: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1254,7 +1272,7 @@ impl Explorer {
         let is_cursor = cursor == Some(ix) && !(is_selected && self.search_selected_count() <= 1);
         self.row_shell(ix, is_selected, is_cursor, focused, cx)
             .a11y_item(ix, is_selected, cursor == Some(ix), || {
-                let modified = entry.modified.map(|t| shell.format_time(t));
+                let modified = entry.modified.map(|t| self.services.shell.format_time(t));
                 let content = hit
                     .snippet
                     .as_deref()
@@ -1274,7 +1292,7 @@ impl Explorer {
                 self.name_block()
                     .child(entry_visual(
                         entry,
-                        None,
+                        image,
                         theme::icon(),
                         theme::icon(),
                         self.measured.ui_scale,

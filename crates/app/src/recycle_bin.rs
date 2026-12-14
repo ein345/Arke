@@ -503,7 +503,10 @@ impl RecycleBin {
             }
         });
         let media = crate::media::MediaStore::existing(cx);
-        let mut redraw = crate::redraw::follow(crate::redraw::Stores::PREFS, cx);
+        let mut redraw = crate::redraw::follow(
+            crate::redraw::Stores::PREFS | crate::redraw::Stores::SETTINGS,
+            cx,
+        );
         if let Some(media) = &media {
             redraw.push(cx.observe(media, |_, _, cx| cx.notify()));
         }
@@ -2150,10 +2153,10 @@ impl RecycleBin {
         let Some(media) = self.media.clone() else {
             return Vec::new();
         };
-        let thumbnails = crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .show_thumbnails;
+        let store = crate::settings::SettingsStore::global(cx);
+        let settings = &store.read(cx).settings;
+        let thumbnails = settings.show_thumbnails;
+        let windows_icons = settings.use_windows_icons();
         let icon = f32::from(theme::icon());
         let icon_px = crate::media::icon_source_px(icon, self.scale);
         let thumb_px = thumbnails.then(|| arke_core::thumbs::source_size(icon, self.scale.max(1.)));
@@ -2171,7 +2174,9 @@ impl RecycleBin {
                 } else {
                     MediaKey::type_icon(&entry)
                 };
-                key.map(|key| key.with_icon_px(icon_px))
+                media
+                    .read(cx)
+                    .display_key(&entry, key, icon_px, windows_icons)
             })
             .collect();
         let view = cx.entity_id();

@@ -297,10 +297,12 @@ impl Explorer {
             .map(|(entry, cell, t)| {
                 let px_size =
                     thumbnails.then(|| arke_core::thumbs::source_size(cell.w.max(cell.h), scale));
-                let image = allowed
+                let primary = allowed
                     .then(|| MediaKey::sized(&dir, &entry, px_size))
-                    .flatten()
-                    .and_then(|k| media.get_or_nearby(&k.with_icon_px(icon_px)));
+                    .flatten();
+                let image = media
+                    .display_key(&entry, primary, icon_px, self.display.windows_icons)
+                    .and_then(|k| media.get_or_nearby(&k));
                 div()
                     .absolute()
                     .left(px(cell.x))
@@ -446,6 +448,7 @@ impl Explorer {
         let thumbnails = self.display.show_thumbnails;
         let scale = self.measured.ui_scale;
         let icon_px = crate::media::icon_source_px(f32::from(tile_icon(laid.wall.col_w)), scale);
+        let media = self.media.read(cx);
         let key_of = |entry: &Entry, ix: usize| -> Option<MediaKey> {
             let cell = laid.wall.cells.get(ix)?;
             let px = thumbnails.then(|| arke_core::thumbs::source_size(cell.w.max(cell.h), scale));
@@ -454,7 +457,7 @@ impl Explorer {
             } else {
                 MediaKey::unread(&dir, entry, thumbnails)
             };
-            key.map(|k| k.with_icon_px(icon_px))
+            media.display_key(entry, key, icon_px, self.display.windows_icons)
         };
         let key = |ix: usize| key_of(entries.get(ix)?, ix);
         let keys: Vec<Option<MediaKey>> = shown.iter().map(|&ix| key(ix)).collect();

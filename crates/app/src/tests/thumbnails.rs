@@ -2,6 +2,144 @@
 
 use super::*;
 
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows icon setting")]
+fn windows_icons_can_be_selected_in_appearance(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\icons", vec![file("notes.txt", 10)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\icons");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "listing", loaded(r"C:\icons"));
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(1400.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.appearance"));
+    assert!(!settings(cx).windows_icons);
+    for (keys, enabled) in [("down enter", true), ("up enter", false)] {
+        click_drawn_with(cx, "file-icons", gpui::Modifiers::none());
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        assert_eq!(settings(cx).windows_icons, enabled);
+        assert_eq!(view.update(cx, |v, _| v.display.windows_icons), enabled);
+    }
+}
+
+fn set_windows_icons(cx: &mut VisualTestContext, enabled: bool) {
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.windows_icons = enabled, cx));
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows icon setting")]
+fn windows_icons_on_home_do_not_open_recent_files(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\work", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    shell.recent.lock().push(crate::home::RecentFile {
+        path: PathBuf::from(r"\\nas\share\notes.TXT"),
+        used: SystemTime::now(),
+    });
+    let (_ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\work");
+    open_home(cx, false);
+    set_windows_icons(cx, true);
+    draw_until(cx, "recent file icon", |_| {
+        !shell.type_icons.lock().is_empty()
+    });
+    assert_eq!(*shell.type_icons.lock(), ["txt"]);
+    assert!(shell.icons.lock().is_empty());
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows icon setting")]
+fn windows_icons_switch_live_and_share_one_image_per_type(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let entries = vec![
+        dir("Work"),
+        dir("Home"),
+        file("a.txt", 10),
+        file("b.TXT", 20),
+        file("LICENSE", 30),
+        file("run.exe", 40),
+    ];
+    fs.insert_dir(r"\\nas\share\icons", entries.clone());
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"\\nas\share\icons");
+    wait_until(cx, &view, "listing", loaded(r"\\nas\share\icons"));
+    let images = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            v.media_for(&entries, 0..entries.len(), false, cx)
+        })
+    };
+    assert!(images(cx).iter().all(Option::is_none));
+    set_windows_icons(cx, true);
+    draw_until(cx, "Windows icons", |cx| {
+        images(cx).iter().all(Option::is_some)
+    });
+    let icons = images(cx);
+    assert!(Arc::ptr_eq(
+        icons[0].as_ref().unwrap(),
+        icons[1].as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        icons[2].as_ref().unwrap(),
+        icons[3].as_ref().unwrap()
+    ));
+    let mut asked = shell.type_icons.lock().clone();
+    asked.sort();
+    assert_eq!(asked, ["", "<folder>", "exe", "txt"]);
+    assert!(shell.icons.lock().is_empty(), "no network file opened");
+    set_windows_icons(cx, false);
+    assert!(images(cx).iter().all(Option::is_none));
+    set_windows_icons(cx, true);
+    assert!(images(cx).iter().all(Option::is_some));
+    assert_eq!(shell.type_icons.lock().len(), 4, "warm cache");
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows icon setting")]
+fn windows_icons_keep_thumbnails_and_fall_back_for_broken_images(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let entries = vec![
+        file("good.png", 100),
+        file("broken.png", 22),
+        file("app.exe", 80),
+    ];
+    fs.insert_dir(r"C:\icon-style", entries.clone());
+    fs.set_content(r"C:\icon-style\good.png", png_bytes(300, 180));
+    // FakeShell also declines names starting with "broken" when the decoder asks Windows.
+    fs.set_content(r"C:\icon-style\broken.png", b"not a picture".to_vec());
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, shell, r"C:\icon-style");
+    wait_until(cx, &view, "listing", loaded(r"C:\icon-style"));
+    set_windows_icons(cx, true);
+    cx.simulate_keystrokes("ctrl-shift-2");
+    let images = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            v.media_for(&entries, 0..entries.len(), true, cx)
+        })
+    };
+    draw_until(cx, "thumbnail and fallback icon", |cx| {
+        images(cx).iter().all(Option::is_some)
+            && loaded_media(&view, cx).contains(&(
+                PathBuf::from(r"C:\icon-style\good.png"),
+                MediaKind::Thumbnail,
+            ))
+    });
+    let windows = images(cx);
+    set_windows_icons(cx, false);
+    let native = images(cx);
+    assert!(native[1].is_none());
+    for ix in [0, 2] {
+        assert!(Arc::ptr_eq(
+            windows[ix].as_ref().unwrap(),
+            native[ix].as_ref().unwrap()
+        ));
+    }
+}
+
 /// Types the theme has no icon for (a CAD drawing) get Windows' icon for the type, asked once
 /// per extension and also on a network share, where file icons and thumbnails aren't loaded.
 /// Types no program registered keep the theme icon; known ones never ask.

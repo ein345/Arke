@@ -1483,6 +1483,10 @@ impl Shell for RemoteShell {
     fn type_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
         self.inner.type_icon(ext, px)
     }
+
+    fn system_type_icon(&self, ext: Option<&str>, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        self.inner.system_type_icon(ext, px)
+    }
     fn video_thumbnail(
         &self,
         path: &Path,
