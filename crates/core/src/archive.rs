@@ -924,6 +924,28 @@ fn write_zip(
     Ok(())
 }
 
+/// ZIP's DOS date is local wall time; the other formats store an instant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchiveDate {
+    /// A local date without a time zone.
+    Local(zip::DateTime),
+    /// An instant to display in the user's local time zone.
+    Instant(std::time::SystemTime),
+}
+
+impl ArchiveDate {
+    fn from_unix(seconds: i64) -> Option<Self> {
+        use std::time::{Duration, UNIX_EPOCH};
+        let elapsed = Duration::from_secs(seconds.unsigned_abs());
+        if seconds < 0 {
+            UNIX_EPOCH.checked_sub(elapsed)
+        } else {
+            UNIX_EPOCH.checked_add(elapsed)
+        }
+        .map(Self::Instant)
+    }
+}
+
 /// One item in an archive (for previews).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchiveItem {
@@ -933,6 +955,8 @@ pub struct ArchiveItem {
     pub size: u64,
     /// Folder entry.
     pub is_dir: bool,
+    /// Last modification recorded in the archive, if present.
+    pub modified: Option<ArchiveDate>,
 }
 
 /// Archive contents listing.
@@ -993,6 +1017,7 @@ impl ArchiveListing {
                         path: parent.to_owned(),
                         size: 0,
                         is_dir: true,
+                        modified: None,
                     });
                 }
                 end += 1;
@@ -1092,6 +1117,7 @@ pub fn list(
                     path: name(entry.name_raw()),
                     size: entry.size(),
                     is_dir: entry.is_dir(),
+                    modified: entry.last_modified().map(ArchiveDate::Local),
                 };
                 push(&mut listing, item);
             }
@@ -1136,6 +1162,12 @@ fn list_tar(
             path: display_name(&entry.path_bytes(), decode_legacy),
             size: entry.header().size().unwrap_or(0),
             is_dir,
+            modified: entry
+                .header()
+                .mtime()
+                .ok()
+                .and_then(|s| i64::try_from(s).ok())
+                .and_then(ArchiveDate::from_unix),
         };
         listing.push(item, max);
     }
@@ -1888,6 +1920,7 @@ mod tests {
                     path: path.into(),
                     size: u64::from(!is_dir),
                     is_dir,
+                    modified: None,
                 })
                 .collect(),
             dirs: items.iter().filter(|i| i.1).count(),
@@ -1981,12 +2014,14 @@ mod tests {
                 ArchiveItem {
                     path: "dir".into(),
                     size: 0,
-                    is_dir: true
+                    is_dir: true,
+                    modified: Some(ArchiveDate::Local(zip::DateTime::default())),
                 },
                 ArchiveItem {
                     path: "dir/report.txt".into(),
                     size: 5,
-                    is_dir: false
+                    is_dir: false,
+                    modified: Some(ArchiveDate::Local(zip::DateTime::default())),
                 },
             ]
         );

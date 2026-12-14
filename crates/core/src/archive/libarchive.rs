@@ -111,6 +111,8 @@ api! {
     entry_pathname_w: fn(*mut RawEntry) -> *const u16 = "archive_entry_pathname_w";
     entry_pathname: fn(*mut RawEntry) -> *const c_char = "archive_entry_pathname";
     entry_size: fn(*mut RawEntry) -> i64 = "archive_entry_size";
+    entry_mtime_is_set: fn(*mut RawEntry) -> c_int = "archive_entry_mtime_is_set";
+    entry_mtime: fn(*mut RawEntry) -> i64 = "archive_entry_mtime";
     entry_filetype: fn(*mut RawEntry) -> u16 = "archive_entry_filetype";
     entry_hardlink: fn(*mut RawEntry) -> *const c_char = "archive_entry_hardlink";
     entry_hardlink_w: fn(*mut RawEntry) -> *const u16 = "archive_entry_hardlink_w";
@@ -137,6 +139,7 @@ struct Header {
     /// UTF-8 when libarchive had a Unicode name, otherwise its ANSI bytes.
     name: Vec<u8>,
     size: u64,
+    modified: Option<super::ArchiveDate>,
     kind: EntryType,
     encrypted: bool,
 }
@@ -345,10 +348,17 @@ impl<'a> Reader<'a> {
         // SAFETY: as above.
         let size = unsafe { (api.entry_size)(entry) };
         // SAFETY: as above.
+        let has_mtime = unsafe { (api.entry_mtime_is_set)(entry) } != 0;
+        let modified = has_mtime
+            // SAFETY: the live entry has an mtime, and the supported Windows builds use 64-bit time_t.
+            .then(|| unsafe { (api.entry_mtime)(entry) })
+            .and_then(super::ArchiveDate::from_unix);
+        // SAFETY: as above.
         let encrypted = unsafe { (api.entry_is_encrypted)(entry) } != 0;
         Header {
             name,
             size: u64::try_from(size).unwrap_or(0),
+            modified,
             kind,
             encrypted,
         }
@@ -417,6 +427,7 @@ pub(super) fn list(
             path: display_name(&header.name, decode_legacy),
             size: if is_dir { 0 } else { header.size },
             is_dir,
+            modified: header.modified,
         };
         listing.push(item, max);
     }

@@ -468,6 +468,17 @@ pub(crate) enum AppEvent {
         generation: u64,
         images: Vec<(String, preview::MdImage)>,
     },
+    /// Immediate children of an expanded row in a folder preview.
+    PreviewFolderChildren {
+        generation: u64,
+        id: usize,
+        listing: std::io::Result<preview::FolderListing>,
+    },
+    /// Direct item counts for collapsed rows of a folder preview.
+    PreviewFolderCounts {
+        generation: u64,
+        counts: Vec<(usize, usize)>,
+    },
     /// The total size of the previewed folder (`None`: it couldn't be read), worked out in the
     /// background (`explorer/preview/folder_total.rs`).
     PreviewFolderTotal {

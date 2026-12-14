@@ -62,6 +62,13 @@ pub(super) fn list(
             path: display_name(entry.name.as_bytes(), decode_legacy),
             size: if entry.is_directory { 0 } else { entry.size },
             is_dir: entry.is_directory,
+            // FILETIME stores 100 ns ticks since 1601; its direct SystemTime conversion
+            // panics on out-of-range values on Windows.
+            modified: entry
+                .has_last_modified_date
+                .then(|| u64::from(entry.last_modified_date))
+                .and_then(|ticks| i64::try_from(ticks / 10_000_000).ok())
+                .and_then(|seconds| super::ArchiveDate::from_unix(seconds - 11_644_473_600)),
         };
         listing.push(item, max);
     }

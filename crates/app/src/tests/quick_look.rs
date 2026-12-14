@@ -250,13 +250,14 @@ fn clicking_an_item_of_a_folder_in_quick_look_enters_it(cx: &mut TestAppContext)
     cx.simulate_resize(gpui::size(px(1200.), px(800.)));
     cx.simulate_keystrokes("down space");
     wait_until_app(cx, &view, "the folder's items", |v, cx| {
-        v.preview.read(cx).shown().is_some_and(
-            |p| matches!(&p.body, PreviewBody::Folder { entries, .. } if entries.len() == 2),
-        )
+        v.preview
+            .read(cx)
+            .shown()
+            .is_some_and(|p| matches!(&p.body, PreviewBody::Folder(tree) if tree.total == 2))
     });
     cx.run_until_parked();
     let row = cx
-        .debug_bounds("preview-row-1")
+        .debug_bounds("look-folder-row-1")
         .expect("the second item is drawn in Quick Look");
     cx.simulate_click(row.center(), Modifiers::none());
     wait_until(

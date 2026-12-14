@@ -93,7 +93,7 @@ impl SharedSizes {
     }
 
     /// The size of `path` if it can be used without walking again.
-    fn reusable(&self, path: &Path, modified: Option<SystemTime>) -> Option<u64> {
+    pub(super) fn reusable(&self, path: &Path, modified: Option<SystemTime>) -> Option<u64> {
         self.get(path)
             .filter(|k| k.reusable(modified))
             .map(|k| k.bytes)
@@ -171,7 +171,7 @@ struct SizeCache(Arc<SharedSizes>);
 
 impl Global for SizeCache {}
 
-fn shared(cx: &mut App) -> Arc<SharedSizes> {
+pub(super) fn shared(cx: &mut App) -> Arc<SharedSizes> {
     Arc::clone(&cx.default_global::<SizeCache>().0)
 }
 

@@ -5,13 +5,13 @@
 //! saving the boundary the user dragged.
 
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use arke_core::Entry;
 use arke_core::archive::{ArchiveListing, archive_kind};
-use arke_core::filetype::{FileKind, file_kind, known_kind};
+use arke_core::filetype::{FileKind, known_kind};
 use arke_core::format::{format_size, type_label};
 use arke_core::text::TextEncoding;
 use gpui::{
@@ -56,6 +56,7 @@ pub(crate) struct PreviewProps {
     pub(crate) search_mode: bool,
     /// What a folder's contents leave out and how they are ordered: the list's own.
     pub(crate) show_hidden: bool,
+    pub(crate) hidden_rules: u32,
     pub(crate) sort: arke_core::SortSpec,
     /// The cursor's place in the list and the list's length, for Quick Look's bottom bar.
     pub(crate) position: (Option<usize>, usize),
@@ -153,7 +154,19 @@ impl PreviewPane {
             self.look_first.get_mut().take();
         }
         if self.props != props {
+            let relist = self.props.sort != props.sort
+                || self.props.show_hidden != props.show_hidden
+                || self.props.hidden_rules != props.hidden_rules;
             self.props = props;
+            if relist && let Some(preview) = self.preview.as_ref().filter(|p| p.entry.is_dir_like())
+            {
+                self.start_preview(
+                    preview.path.clone(),
+                    preview.entry.clone(),
+                    self.pdf_target(),
+                    cx,
+                );
+            }
             cx.notify();
         }
     }
@@ -259,6 +272,8 @@ pub(crate) struct Previewer {
     pub(super) hscrollbar: ScrollbarDrag,
     /// The same for Quick Look.
     pub(crate) look_scroll: gpui::ScrollHandle,
+    pub(super) tree_scroll: gpui::UniformListScrollHandle,
+    pub(super) look_tree_scroll: gpui::UniformListScrollHandle,
     pub(super) look_scrollbar: ScrollbarDrag,
     pub(super) look_hscrollbar: ScrollbarDrag,
     /// The text selected in the pane and in Quick Look (#273).
@@ -277,6 +292,10 @@ pub(crate) struct Previewer {
 
 impl Previewer {
     pub(super) fn new() -> Self {
+        let tree_scroll = gpui::UniformListScrollHandle::new();
+        let look_tree_scroll = gpui::UniformListScrollHandle::new();
+        let scroll = tree_scroll.0.borrow().base_handle.clone();
+        let look_scroll = look_tree_scroll.0.borrow().base_handle.clone();
         Self {
             generation: 0,
             task: None,
@@ -289,10 +308,12 @@ impl Previewer {
             frame_h: Rc::default(),
             split: Rc::default(),
             info_scroll: Default::default(),
-            scroll: gpui::ScrollHandle::new(),
+            scroll,
+            tree_scroll,
             scrollbar: ScrollbarDrag::default(),
             hscrollbar: ScrollbarDrag::default(),
-            look_scroll: gpui::ScrollHandle::new(),
+            look_scroll,
+            look_tree_scroll,
             look_scrollbar: ScrollbarDrag::default(),
             look_hscrollbar: ScrollbarDrag::default(),
             pane_select: TextSelect::default(),
@@ -438,9 +459,15 @@ impl PreviewPane {
     /// Under the preview, like File Explorer's details pane: the kind's icon and the name on the
     /// left, the item's actions as icon buttons on the right. Each group of actions can move
     /// to its own line when space is short, and a long name wraps instead of being cut.
-    pub(super) fn pane_title(preview: &Preview, cx: &mut Context<Self>) -> AnyElement {
+    fn pane_title(
+        preview: &Preview,
+        summary: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let show_file_actions = summary.is_none();
         div()
             .flex()
+            .flex_none()
             .flex_wrap()
             .items_center()
             .gap_x(theme::s_12())
@@ -461,21 +488,35 @@ impl PreviewPane {
                     )))
                     .child(
                         div()
-                            .debug_selector(|| "pane-name".into())
+                            .flex()
+                            .flex_col()
+                            .gap(theme::s_6())
                             .min_w_0()
-                            .font_weight(theme::FW_STRONG)
-                            .text_size(theme::fs_15())
-                            .child(SharedString::from(
-                                arke_core::tree::leaf(&preview.entry.name).to_owned(),
-                            )),
+                            .child(
+                                div()
+                                    .debug_selector(|| "pane-name".into())
+                                    .font_weight(theme::FW_STRONG)
+                                    .text_size(theme::fs_15())
+                                    .child(SharedString::from(
+                                        arke_core::tree::leaf(&preview.entry.name).to_owned(),
+                                    )),
+                            )
+                            .children(summary.map(|summary| {
+                                div()
+                                    .text_size(theme::fs_12())
+                                    .text_color(theme::text_subtle())
+                                    .child(summary)
+                            })),
                     ),
             )
-            .child(
-                div()
-                    .debug_selector(|| "pane-actions".into())
-                    .ml_auto()
-                    .child(Self::pane_actions(preview, cx)),
-            )
+            .when(show_file_actions, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "pane-actions".into())
+                        .ml_auto()
+                        .child(Self::pane_actions(preview, cx)),
+                )
+            })
             .child(Self::clipboard_actions(cx).ml_auto())
             .into_any_element()
     }
@@ -663,7 +704,7 @@ impl PreviewPane {
             Some(Total::Calculating) | None
                 if matches!(
                     preview.body,
-                    PreviewBody::Loading(_) | PreviewBody::Folder { .. }
+                    PreviewBody::Loading(_) | PreviewBody::Folder(_)
                 ) =>
             {
                 Some(t!("props.calculating").into_owned())
@@ -773,7 +814,7 @@ impl PreviewPane {
             PreviewBody::Text { .. }
                 | PreviewBody::Markdown(..)
                 | PreviewBody::Archive(_)
-                | PreviewBody::Folder { .. }
+                | PreviewBody::Folder(_)
                 | PreviewBody::Document(_)
         )
     }
@@ -833,11 +874,13 @@ impl PreviewPane {
     /// `frame_ratio`: width over height of the frame the body is drawn in. Text is selectable on
     /// `select`'s surface.
     pub(super) fn preview_body(
+        &self,
         preview: &Preview,
         scroll: &gpui::ScrollHandle,
         bars: super::office::SheetBars,
         frame_ratio: f32,
         select: &TextSelect,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         match &preview.body {
             // Give the element the frame's aspect ratio; otherwise GPUI sizes by the image's own
@@ -856,7 +899,9 @@ impl PreviewPane {
             PreviewBody::Text { doc, .. } => {
                 super::text::code_view(doc, None, !Self::is_table_text(preview), scroll, select)
             }
-            PreviewBody::Archive(listing) => Self::archive_list(listing, scroll),
+            PreviewBody::Archive(tree) => {
+                self.archive_list(tree, None, &self.previewer.tree_scroll, cx)
+            }
             PreviewBody::Gzip(inner) => div()
                 .size_full()
                 .flex()
@@ -884,8 +929,8 @@ impl PreviewPane {
                     text, images, false, select,
                 ))
                 .into_any_element(),
-            PreviewBody::Folder { entries, total } => {
-                Self::folder_list(&preview.path, entries, *total, scroll, None)
+            PreviewBody::Folder(tree) => {
+                self.folder_list(tree, None, &self.previewer.tree_scroll, cx)
             }
             PreviewBody::Document(doc) => super::office::document_body(doc, false, scroll, select),
             PreviewBody::Workbook(view) => {
@@ -940,217 +985,6 @@ impl PreviewPane {
                 ))
                 .into_any_element(),
         }
-    }
-
-    /// Folder contents. With `cx` the entries are clickable: enter that folder and select the
-    /// clicked item.
-    pub(super) fn folder_list(
-        dir: &Path,
-        entries: &Arc<Vec<Entry>>,
-        total: usize,
-        scroll: &gpui::ScrollHandle,
-        cx: Option<&mut Context<Self>>,
-    ) -> AnyElement {
-        Self::folder_list_at(dir, entries, total, None, scroll, cx)
-    }
-
-    /// [`folder_list`](Self::folder_list); `zoom` is Quick Look's text scale (`None` in the
-    /// pane, which keeps the text size around it).
-    pub(super) fn folder_list_at(
-        dir: &Path,
-        entries: &Arc<Vec<Entry>>,
-        total: usize,
-        zoom: Option<f32>,
-        scroll: &gpui::ScrollHandle,
-        mut cx: Option<&mut Context<Self>>,
-    ) -> AnyElement {
-        let scale = zoom.unwrap_or(1.);
-        if entries.is_empty() {
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(theme::fs_12())
-                .text_color(theme::text_subtle())
-                .child(t!("list.empty").into_owned())
-                .into_any_element();
-        }
-        let rows: Vec<AnyElement> = entries
-            .iter()
-            .enumerate()
-            .map(|(ix, entry)| {
-                let row = div()
-                    .id(("preview-row", ix))
-                    .debug_selector(|| format!("preview-row-{ix}"))
-                    .h((theme::s_24() + theme::s_4()) * scale)
-                    .px(theme::s_8())
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(theme::s_8())
-                    .rounded(theme::r_8())
-                    .when(entry.is_hidden(), |d| d.text_color(theme::text_subtle()))
-                    .child(kind_icon(file_kind(entry), theme::icon() * scale))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(SharedString::from(Arc::clone(&entry.name))),
-                    );
-                match cx.as_deref_mut() {
-                    Some(cx) => {
-                        let dir = dir.to_path_buf();
-                        let name = Arc::clone(&entry.name);
-                        row.cursor_pointer()
-                            .hover(|s| s.bg(theme::wash()))
-                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                                cx.emit(PreviewEvent::EnterSelecting {
-                                    dir: dir.clone(),
-                                    name: Arc::clone(&name),
-                                });
-                            }))
-                            .into_any_element()
-                    }
-                    None => row.into_any_element(),
-                }
-            })
-            .collect();
-        let more = total.saturating_sub(entries.len());
-        div()
-            .id("preview-folder")
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(scroll)
-            .when_some(zoom, |d, zoom| d.text_size(theme::fs_14() * zoom))
-            .children(rows)
-            .when(more > 0, |d| {
-                d.child(
-                    div()
-                        .px(theme::s_8() * scale)
-                        .py(theme::s_4() * scale)
-                        .text_size(theme::fs_12() * scale)
-                        .text_color(theme::text_subtle())
-                        .child(
-                            t!(
-                                "preview.more_items",
-                                count = arke_core::format::format_count(more)
-                            )
-                            .into_owned(),
-                        ),
-                )
-            })
-            .into_any_element()
-    }
-
-    /// Archive contents: dimmed parent folder, name, size.
-    pub(super) fn archive_list(
-        listing: &ArchiveListing,
-        scroll: &gpui::ScrollHandle,
-    ) -> AnyElement {
-        Self::archive_list_at(listing, None, scroll)
-    }
-
-    /// [`archive_list`](Self::archive_list); `zoom` is Quick Look's text scale (`None` in the
-    /// pane, which keeps the text size around it).
-    pub(super) fn archive_list_at(
-        listing: &ArchiveListing,
-        zoom: Option<f32>,
-        scroll: &gpui::ScrollHandle,
-    ) -> AnyElement {
-        let scale = zoom.unwrap_or(1.);
-        let rows: Vec<AnyElement> = listing
-            .items
-            .iter()
-            .enumerate()
-            .map(|(ix, item)| {
-                let (dir, name) = match item.path.rsplit_once('/') {
-                    Some((dir, name)) => (Some(format!("{dir}/")), name.to_owned()),
-                    None => (None, item.path.clone()),
-                };
-                let kind = if item.is_dir {
-                    FileKind::Folder
-                } else {
-                    file_kind(&Entry::new(
-                        name.as_str(),
-                        arke_core::EntryKind::File,
-                        item.size,
-                        None,
-                        0,
-                    ))
-                };
-                div()
-                    .id(("archive-row", ix))
-                    .h((theme::s_24() + theme::s_4()) * scale)
-                    .px(theme::s_8())
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(theme::s_8())
-                    .child(kind_icon(kind, theme::icon() * scale))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .children(dir.map(|d| {
-                                div()
-                                    .flex_shrink(1.)
-                                    .min_w_0()
-                                    .text_ellipsis_start()
-                                    .overflow_hidden()
-                                    .text_color(theme::text_subtle())
-                                    .child(d)
-                            }))
-                            .child(div().flex_none().child(name)),
-                    )
-                    .when(!item.is_dir, |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .text_size(theme::fs_12() * scale)
-                                .text_color(theme::text_subtle())
-                                .child(format_size(item.size)),
-                        )
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        let shown = listing.items.len();
-        let more = (listing.files + listing.dirs).saturating_sub(shown);
-        div()
-            .id("preview-archive")
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(scroll)
-            .when_some(zoom, |d, zoom| d.text_size(theme::fs_14() * zoom))
-            .children(rows)
-            .when(more > 0 || !listing.complete, |d| {
-                d.child(
-                    div()
-                        .px(theme::s_8() * scale)
-                        .py(theme::s_4() * scale)
-                        .text_size(theme::fs_12() * scale)
-                        .text_color(theme::text_subtle())
-                        .child(if listing.complete {
-                            t!(
-                                "preview.more_items",
-                                count = arke_core::format::format_count(more)
-                            )
-                            .into_owned()
-                        } else {
-                            t!("preview.more_unknown").into_owned()
-                        }),
-                )
-            })
-            .into_any_element()
     }
 
     pub(super) fn details_grid(rows: Vec<(String, String)>) -> impl IntoElement {
@@ -1287,11 +1121,10 @@ impl PreviewPane {
                 .child(t!("preview.nothing_selected").to_string())
                 .into_any_element();
         };
-        // Folders and archives: name and summary, the contents filling the column, and the same
-        // details as a file's below. Loading has the same layout, so nothing jumps or disappears
-        // when the contents come in (#290).
+        // Let folder and archive contents fill the space above the title and details.
+        // Loading uses the same layout to keep their position when the list arrives (#290).
         let contents = match &preview.body {
-            PreviewBody::Archive(_) | PreviewBody::Folder { .. } => true,
+            PreviewBody::Archive(_) | PreviewBody::Folder(_) => true,
             PreviewBody::Loading(_) => {
                 preview.entry.is_dir_like() || archive_kind(&preview.entry.name).is_some()
             }
@@ -1299,9 +1132,9 @@ impl PreviewPane {
         };
         if contents {
             let summary = match &preview.body {
-                PreviewBody::Archive(listing) => archive_summary(listing),
-                PreviewBody::Folder { total, .. } => tn!("info.items", *total).into_owned(),
-                // Keeps the line, so the list doesn't move up and back.
+                PreviewBody::Archive(tree) => archive_summary(&tree.listing),
+                PreviewBody::Folder(tree) => tn!("info.items", tree.total).into_owned(),
+                // Reserve the summary line while the list loads.
                 _ => "\u{a0}".to_owned(),
             };
             let (scroll, drag) = (
@@ -1309,13 +1142,13 @@ impl PreviewPane {
                 Rc::clone(&self.previewer.scrollbar),
             );
             let list = match &preview.body {
-                PreviewBody::Archive(listing) => Self::with_preview_scrollbar(
-                    Self::archive_list(listing, &scroll),
+                PreviewBody::Archive(tree) => Self::with_preview_scrollbar(
+                    self.archive_list(tree, None, &self.previewer.tree_scroll, cx),
                     &scroll,
                     &drag,
                 ),
-                PreviewBody::Folder { entries, total } => Self::with_preview_scrollbar(
-                    Self::folder_list(&preview.path, entries, *total, &scroll, Some(cx)),
+                PreviewBody::Folder(tree) => Self::with_preview_scrollbar(
+                    self.folder_list(tree, None, &self.previewer.tree_scroll, cx),
                     &scroll,
                     &drag,
                 ),
@@ -1325,38 +1158,11 @@ impl PreviewPane {
             return pane
                 .child(
                     div()
-                        .flex()
-                        .items_start()
-                        .gap(theme::s_8())
-                        .child(div().flex_none().child(kind_icon(
-                            known_kind(&preview.path, &preview.entry),
-                            crate::theme::scaled_px(20.),
-                        )))
-                        .child(
-                            // Wraps like a file's name, so a narrow pane shows all of it.
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .font_weight(theme::FW_STRONG)
-                                .text_size(theme::fs_15())
-                                .child(SharedString::from(
-                                    arke_core::tree::leaf(&preview.entry.name).to_owned(),
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(theme::fs_12())
-                        .text_color(theme::text_subtle())
-                        .child(summary),
-                )
-                .child(Self::clipboard_actions(cx).ml_auto())
-                .child(
-                    div()
                         .flex_1()
                         .min_h(crate::theme::scaled_px(96.))
                         .child(list),
                 )
+                .child(Self::pane_title(preview, Some(summary), cx))
                 .child(self.pane_info_block(preview, cx))
                 .into_any_element();
         }
@@ -1481,7 +1287,7 @@ impl PreviewPane {
                                 &self.previewer.scrollbar,
                             )
                         } else {
-                            let body = Self::preview_body(
+                            let body = self.preview_body(
                                 preview,
                                 &self.previewer.scroll,
                                 (
@@ -1490,6 +1296,7 @@ impl PreviewPane {
                                 ),
                                 f32::from(shown.width) / f32::from(shown.height).max(1.),
                                 &self.previewer.pane_select,
+                                cx,
                             );
                             // A single slide with a thumbnail shows the picture.
                             let picture = matches!(
@@ -1517,7 +1324,7 @@ impl PreviewPane {
                     }),
             )
             .children((!info_hidden).then(|| self.preview_split_handle(cx)))
-            .child(div().flex_none().child(Self::pane_title(preview, cx)))
+            .child(Self::pane_title(preview, None, cx))
             .child(self.pane_info_block(preview, cx))
             .into_any_element()
     }

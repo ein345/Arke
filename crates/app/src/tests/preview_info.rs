@@ -458,7 +458,7 @@ fn a_folder_keeps_its_details_beside_its_contents(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(view.update(cx, |v, cx| matches!(
         v.preview.read(cx).shown().map(|p| &p.body),
-        Some(PreviewBody::Folder { .. })
+        Some(PreviewBody::Folder(_))
     )));
     assert_eq!(bounds(cx, "pane-info-value-0"), loading, "details stay put");
 }

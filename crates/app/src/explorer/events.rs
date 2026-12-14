@@ -170,6 +170,8 @@ impl Explorer {
             | AppEvent::PreviewCreated { .. }
             | AppEvent::PreviewMedia { .. }
             | AppEvent::PreviewImages { .. }
+            | AppEvent::PreviewFolderChildren { .. }
+            | AppEvent::PreviewFolderCounts { .. }
             | AppEvent::PreviewFolderTotal { .. }
             | AppEvent::ZoomImage { .. }) => self.preview_result(event, cx),
             AppEvent::ParentIo { column, event } => self.handle_parent_io(column, event, cx),

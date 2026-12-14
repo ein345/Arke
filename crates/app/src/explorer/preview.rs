@@ -18,8 +18,7 @@
 //!   read.
 //! - Archives: list the contents without extracting (zip reads only the central directory, tar
 //!   stops at a limit).
-//! - Folders: list the contents (in column view the third column is the next level; clicking enters
-//!   and selects).
+//! - Folders: expand subfolders in place in either preview; click a file to select it in its folder.
 //! - Office Open XML (`explorer/preview/office.rs`): Word text with basic structure, Excel sheets as a grid
 //!   (Quick Look switches sheets), PowerPoint's embedded thumbnail and every slide's text in the
 //!   pane, slide text cards in Quick Look (page keys turn slides). Parsed by Arke itself; no
@@ -49,7 +48,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arke_core::Entry;
-use arke_core::archive::ArchiveListing;
 use arke_core::exif::PhotoInfo;
 use arke_core::format::format_size;
 use arke_core::highlight::Token;
@@ -63,7 +61,10 @@ use rust_i18n::t;
 use super::{AppEvent, Explorer, kind_icon, spawn_thread};
 use office::{SlidesView, WorkbookView};
 
+mod archive_tree;
 mod folder_total;
+mod folder_tree;
+pub(super) use folder_tree::FolderListing;
 mod load;
 mod office;
 mod pane;
@@ -71,6 +72,7 @@ mod pdf_pane;
 mod quick_look;
 mod select;
 mod text;
+mod tree;
 mod video;
 mod zoom;
 use crate::splitter::{DragEnd, Splitter};
@@ -214,12 +216,9 @@ pub(crate) enum PreviewBody {
     /// the source as written; they arrive after the text.
     Markdown(Arc<arke_core::markdown::Doc>, MdImages),
     /// Archive contents
-    Archive(Arc<ArchiveListing>),
-    /// Folder contents (folders first, natural name order) and total count
-    Folder {
-        entries: Arc<Vec<Entry>>,
-        total: usize,
-    },
+    Archive(Box<archive_tree::ArchiveTree>),
+    /// Folder contents with subfolders listed on demand.
+    Folder(Box<folder_tree::FolderTree>),
     /// Word document text
     Document(Arc<arke_core::office::Document>),
     /// Excel workbook: one sheet's grid
@@ -280,16 +279,13 @@ pub(crate) enum PreviewData {
         render: PdfPage,
     },
     Markdown(arke_core::markdown::Doc),
-    Archive(ArchiveListing),
+    Archive(Box<archive_tree::ArchiveTree>),
     /// A `.gz` file, with its content's text when that is small text
     Gzip {
         inner: GzipInner,
         text: Option<(Vec<CodeLine>, TextEncoding)>,
     },
-    Folder {
-        entries: Vec<Entry>,
-        total: usize,
-    },
+    Folder(folder_tree::FolderListing),
     Document(arke_core::office::Document),
     Workbook(arke_core::office::Workbook),
     Slides {
@@ -475,6 +471,7 @@ impl Explorer {
             bordered: !self.hosts_shared_preview(),
             search_mode: self.search.mode,
             show_hidden: self.display.show_hidden,
+            hidden_rules: self.display.hidden_rules,
             sort: self.sort,
             position: (self.current_cursor(), self.list_len()),
         }
@@ -626,8 +623,16 @@ impl Explorer {
             AppEvent::ZoomImage { generation, image } => {
                 p.handle_zoom_image(generation, image, cx);
             }
+            AppEvent::PreviewFolderChildren {
+                generation,
+                id,
+                listing,
+            } => p.handle_folder_children(generation, id, listing, cx),
             AppEvent::PreviewFolderTotal { generation, bytes } => {
                 p.handle_folder_total(generation, bytes, cx);
+            }
+            AppEvent::PreviewFolderCounts { generation, counts } => {
+                p.handle_folder_counts(generation, counts, cx);
             }
             _ => {}
         });

@@ -19,8 +19,8 @@ use super::office::{SlidesView, WorkbookView, load_office};
 use super::pane::PreviewPane;
 use super::text::{Reader, TextDoc, TextHead, TextSource, TextUpdate};
 use super::{
-    ARCHIVE_ITEMS, FOLDER_ITEMS, GzipInner, IMAGE_SIDE, LOADING_GRACE, MdImage, MdImages,
-    PREVIEW_DELAY, PageTurn, PdfPage, PdfView, Preview, PreviewBody, PreviewData, Saved, TEXT_HEAD,
+    ARCHIVE_ITEMS, GzipInner, IMAGE_SIDE, LOADING_GRACE, MdImage, MdImages, PREVIEW_DELAY,
+    PageTurn, PdfPage, PdfView, Preview, PreviewBody, PreviewData, Saved, TEXT_HEAD,
     markdown_lines, saved_since, split_lines, turned,
 };
 use crate::shell::Shell;
@@ -152,32 +152,14 @@ pub(super) fn is_markdown(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
 
-/// List a folder: folders first, natural name order, at most [`FOLDER_ITEMS`] entries.
-pub(super) fn load_folder(
-    fs: &dyn Fs,
-    path: &Path,
-    show_hidden: bool,
-    sort: arke_core::SortSpec,
-) -> PreviewData {
-    let Ok(iter) = fs.read_dir(path) else {
-        return PreviewData::Nothing;
-    };
-    let mut entries: Vec<Entry> = iter
-        .filter_map(Result::ok)
-        .filter(|e| show_hidden || !e.is_hidden())
-        .collect();
-    sort.sort(&mut entries);
-    let total = entries.len();
-    entries.truncate(FOLDER_ITEMS);
-    PreviewData::Folder { entries, total }
-}
-
 /// An archive listing, or why it can't be read (shown instead of a blank preview).
 pub(super) fn archive_preview(
     listing: Result<ArchiveListing, arke_core::archive::ArchiveError>,
 ) -> PreviewData {
     match listing {
-        Ok(listing) => PreviewData::Archive(listing.into_tree_order()),
+        Ok(listing) => {
+            PreviewData::Archive(Box::new(super::archive_tree::ArchiveTree::new(listing)))
+        }
         Err(e) => PreviewData::Unreadable(e.to_string()),
     }
 }
@@ -526,7 +508,8 @@ pub(super) fn load(
     let kind = sniffed_kind(fs, path, entry);
     let size = entry.size;
     if entry.is_dir_like() {
-        return load_folder(fs, path, show_hidden, sort);
+        return super::FolderListing::read(fs, path, show_hidden, sort)
+            .map_or(PreviewData::Nothing, PreviewData::Folder);
     }
     if let Some(office) = arke_core::office::office_kind(&entry.name) {
         return load_office(fs, path, size, office, 0);
@@ -922,7 +905,7 @@ impl PreviewPane {
         self.reset_text_selection();
         // What was loading is in: the picture kept on the stage meanwhile goes.
         self.release_leaving(cx);
-        let folder = matches!(data, PreviewData::Folder { .. });
+        let folder = matches!(data, PreviewData::Folder(_));
         if let Some(preview) = self.preview.as_mut() {
             preview.body = match data {
                 PreviewData::Image {
@@ -985,11 +968,10 @@ impl PreviewPane {
                 PreviewData::Markdown(doc) => {
                     PreviewBody::Markdown(Arc::new(doc), MdImages::default())
                 }
-                PreviewData::Archive(listing) => PreviewBody::Archive(Arc::new(listing)),
-                PreviewData::Folder { entries, total } => PreviewBody::Folder {
-                    entries: Arc::new(entries),
-                    total,
-                },
+                PreviewData::Archive(tree) => PreviewBody::Archive(tree),
+                PreviewData::Folder(listing) => PreviewBody::Folder(Box::new(
+                    super::folder_tree::FolderTree::new(&preview.path, listing),
+                )),
                 PreviewData::Document(doc) => PreviewBody::Document(Arc::new(doc)),
                 PreviewData::Workbook(book) => PreviewBody::Workbook(WorkbookView::new(book)),
                 PreviewData::Slides { deck, thumb } => {
@@ -1003,6 +985,7 @@ impl PreviewPane {
         // The folder's contents are in: its total size, which takes longer, is worked out now.
         if folder {
             self.start_folder_total(cx);
+            self.count_folder_rows(0);
         }
     }
 

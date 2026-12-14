@@ -3,6 +3,189 @@
 use super::*;
 use crate::explorer::{PreviewBody, PreviewData};
 
+fn assert_title_below_contents(cx: &mut VisualTestContext, row: &'static str) {
+    let contents = cx.debug_bounds(row).expect("preview row");
+    let info = cx.debug_bounds("pane-info-toggle").expect("info heading");
+    for id in [
+        "pane-name",
+        "pane-copy-path",
+        "pane-copy-files",
+        "pane-cut-files",
+    ] {
+        let element = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+        assert!(
+            element.top() >= contents.bottom() && element.bottom() <= info.top(),
+            "{id} must be below the contents and above Info: {element:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn long_folder_preview_scrolls_to_and_selects_its_last_row(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join("arke-long-folder-preview");
+    let root = base.join("many");
+    let fs = FakeFs::new();
+    fs.insert_dir(&base, vec![dir("many")]);
+    fs.insert_dir(
+        &root,
+        (0..300).map(|i| file(&format!("{i:03}.txt"), 1)).collect(),
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), &base.to_string_lossy());
+    wait_until(cx, &view, "folder loaded", loaded(&base.to_string_lossy()));
+    cx.simulate_keystrokes("down space");
+    wait_until_app(cx, &view, "large folder preview", |v, cx| {
+        v.preview
+            .read(cx)
+            .shown()
+            .is_some_and(|p| matches!(&p.body, PreviewBody::Folder(tree) if tree.total == 300))
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("look-folder-row-0").is_some());
+    assert!(cx.debug_bounds("look-folder-row-299").is_none());
+    view.update(cx, |v, cx| {
+        v.preview.update(cx, |p, cx| {
+            let scroll = &p.previewer.look_scroll;
+            scroll.set_offset(gpui::point(gpui::px(0.), -scroll.max_offset().y));
+            cx.notify();
+        });
+    });
+    click_drawn(cx, "look-folder-row-299");
+    wait_until(cx, &view, "last file selected", |v| {
+        loaded(&root.to_string_lossy())(v) && selected_names(v) == ["299.txt"]
+    });
+}
+
+#[gpui::test]
+fn directory_tree_expands_in_place_and_selects_a_nested_file(cx: &mut TestAppContext) {
+    let base = std::env::temp_dir().join("arke-folder-preview");
+    let root = base.join("root");
+    let branch = root.join("branch");
+    let inner = branch.join("inner");
+    let fs = FakeFs::new();
+    fs.insert_dir(&base, vec![dir("root")]);
+    fs.insert_dir(&root, vec![dir("branch")]);
+    fs.insert_dir(&branch, vec![file("readme.txt", 7), dir("inner")]);
+    fs.insert_dir(&inner, vec![file("leaf.txt", 2)]);
+    let path = base.to_string_lossy();
+    let (view, cx) = setup(cx, fs, Arc::default(), &path);
+    wait_until(cx, &view, "folder loaded", loaded(&path));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    let wait_row = |cx: &mut VisualTestContext, selector: &'static str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            cx.run_until_parked();
+            if cx.debug_bounds(selector).is_some() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "waiting for {selector}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    cx.simulate_keystrokes("down");
+    wait_row(cx, "folder-row-0");
+    assert!(cx.debug_bounds("folder-row-1").is_none());
+    click_drawn(cx, "folder-row-0");
+    wait_row(cx, "folder-row-1");
+    click_drawn(cx, "folder-row-1");
+    wait_row(cx, "folder-row-3");
+    assert!(view.update(cx, |v, _| loaded(&path)(v) && selected_names(v) == ["root"]));
+    assert_title_below_contents(cx, "folder-row-3");
+
+    click_drawn(cx, "folder-row-0");
+    assert!(cx.debug_bounds("folder-row-3").is_none());
+    cx.simulate_keystrokes("space");
+    wait_row(cx, "look-folder-row-0");
+    assert!(cx.debug_bounds("look-folder-row-1").is_none());
+    click_drawn(cx, "look-folder-row-0");
+    wait_row(cx, "look-folder-row-3");
+    assert!(view.update(cx, |v, _| v.quick_look.open));
+    click_drawn(cx, "look-folder-row-3");
+    wait_until(cx, &view, "nested file selected", |v| {
+        loaded(&inner.to_string_lossy())(v) && selected_names(v) == ["leaf.txt"]
+    });
+    assert!(!view.update(cx, |v, _| v.quick_look.open));
+}
+
+/// Folders implied by ZIP paths expand inside each preview surface, without entering the archive.
+#[gpui::test]
+fn archive_folders_expand_in_the_pane_and_quick_look(cx: &mut TestAppContext) {
+    use std::io::{Cursor, Write as _};
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for name in ["App/bin/tool.exe", "App/readme.txt"] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"test").unwrap();
+    }
+    let bytes = zip.finish().unwrap().into_inner();
+    let parent = std::env::temp_dir().join("arke-archive-preview");
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        &parent,
+        vec![
+            file("one.zip", bytes.len() as u64),
+            file("two.zip", bytes.len() as u64),
+        ],
+    );
+    fs.set_content(parent.join("one.zip"), bytes.clone());
+    fs.set_content(parent.join("two.zip"), bytes);
+    let path = parent.to_string_lossy();
+    let (view, cx) = setup(cx, fs, Arc::default(), path.as_ref());
+    wait_until(cx, &view, "folder loaded", loaded(&path));
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    let loaded_zip = |name: &'static str| {
+        move |v: &Explorer, cx: &App| {
+            v.preview.read(cx).shown().is_some_and(|p| {
+                p.entry.name.as_ref() == name && matches!(&p.body, PreviewBody::Archive(_))
+            })
+        }
+    };
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "archive tree", loaded_zip("one.zip"));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("archive-row-1").is_some(),
+        "the wrapper shows bin"
+    );
+    assert!(
+        cx.debug_bounds("archive-row-2").is_some(),
+        "a small folder under the lone wrapper opens by default"
+    );
+    assert_title_below_contents(cx, "archive-row-2");
+    click_drawn(cx, "archive-row-1");
+    assert!(cx.debug_bounds("archive-row-2").is_none());
+    click_drawn(cx, "archive-row-1");
+    assert!(cx.debug_bounds("archive-row-2").is_some());
+    click_drawn(cx, "archive-row-0");
+    assert!(cx.debug_bounds("archive-row-1").is_none());
+    click_drawn(cx, "archive-row-0");
+    assert!(
+        cx.debug_bounds("archive-row-2").is_some(),
+        "bin keeps its state"
+    );
+    cx.simulate_keystrokes("space");
+    cx.run_until_parked();
+    click_drawn(cx, "look-archive-row-1");
+    assert!(cx.debug_bounds("look-archive-row-2").is_none());
+    click_drawn(cx, "look-archive-row-1");
+    assert!(cx.debug_bounds("look-archive-row-2").is_some());
+    click_drawn(cx, "look-archive-row-1");
+    cx.simulate_keystrokes("escape down");
+    wait_until_app(cx, &view, "second archive tree", loaded_zip("two.zip"));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("archive-row-2").is_some(),
+        "the new archive has its own expansion"
+    );
+    assert!(view.update(cx, |v, _| loaded(&path)(v)));
+}
+
 /// The preview pane shows the selection, not the keyboard cursor: once nothing is selected
 /// (Esc here), it goes back to its empty state.
 #[gpui::test]

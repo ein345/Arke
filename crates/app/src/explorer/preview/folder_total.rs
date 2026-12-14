@@ -29,7 +29,7 @@ impl PreviewPane {
         let Some(preview) = self
             .preview
             .as_ref()
-            .filter(|p| matches!(p.body, PreviewBody::Folder { .. }))
+            .filter(|p| matches!(p.body, PreviewBody::Folder(_)))
         else {
             return;
         };
@@ -74,7 +74,7 @@ impl PreviewPane {
             && self
                 .preview
                 .as_ref()
-                .is_some_and(|p| matches!(p.body, PreviewBody::Folder { .. }))
+                .is_some_and(|p| matches!(p.body, PreviewBody::Folder(_)))
         {
             state.total
         } else {

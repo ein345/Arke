@@ -552,14 +552,14 @@ impl PreviewPane {
         let entry = &preview.entry;
         let mut parts = vec![type_label(entry)];
         match &preview.body {
-            PreviewBody::Folder { total, .. } => {
-                parts.push(tn!("info.items", *total).into_owned());
+            PreviewBody::Folder(tree) => {
+                parts.push(tn!("info.items", tree.total).into_owned());
                 // Everything inside, once worked out.
                 if let Some(super::super::sizes::Total::Known(bytes)) = self.folder_total() {
                     parts.push(format_size(bytes));
                 }
             }
-            PreviewBody::Archive(listing) => parts.push(archive_summary(listing)),
+            PreviewBody::Archive(tree) => parts.push(archive_summary(&tree.listing)),
             _ if entry.is_dir_like() => {}
             body => {
                 parts.push(format_size(entry.size));
@@ -1036,22 +1036,21 @@ impl PreviewPane {
                     .child(media_placeholder(*since, &preview.path, &preview.entry))
                     .into_any_element();
             }
-            PreviewBody::Loading(_) | PreviewBody::Folder { .. } | PreviewBody::Archive(_) => {
+            PreviewBody::Loading(_) | PreviewBody::Folder(_) | PreviewBody::Archive(_) => {
                 let body = match &preview.body {
-                    PreviewBody::Archive(listing) => {
-                        Self::archive_list_at(listing, Some(zoom), &self.previewer.look_scroll)
-                    }
-                    PreviewBody::Folder { entries, total } => Self::folder_list_at(
-                        &preview.path,
-                        entries,
-                        *total,
-                        Some(zoom),
-                        &self.previewer.look_scroll,
-                        // Clickable as in the pane: a click enters the folder (Quick Look
-                        // closes with it).
-                        Some(cx),
+                    PreviewBody::Archive(tree) => self.archive_list(
+                        tree,
+                        Some((zoom, look_card(window.viewport_size()).width)),
+                        &self.previewer.look_tree_scroll,
+                        cx,
                     ),
-                    _ => Self::preview_body(
+                    PreviewBody::Folder(tree) => self.folder_list(
+                        tree,
+                        Some((zoom, look_card(window.viewport_size()).width)),
+                        &self.previewer.look_tree_scroll,
+                        cx,
+                    ),
+                    _ => self.preview_body(
                         preview,
                         &self.previewer.look_scroll,
                         (
@@ -1060,6 +1059,7 @@ impl PreviewPane {
                         ),
                         PANE_IMAGE_RATIO,
                         select,
+                        cx,
                     ),
                 };
                 let body = if Self::scrolls(&preview.body) {
